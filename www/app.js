@@ -1,0 +1,461 @@
+'use strict';
+/* ============ Opslag ============ */
+const KEY = 'budget-app-v1';
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+function seed() {
+  const all = [1,2,3,4,5,6,7,8,9,10,11,12];
+  const empty = n => ({ id: uid(), name: n, creditor: '', amount: null, day: null, approx: false, shift: 'none', months: all.slice(), note: '' });
+  return {
+    version: 1,
+    fixed: [
+      { id: uid(), name: 'Huur', creditor: 'Omnia', amount: 989.48, day: 1, approx: false, shift: 'next-workday', months: all.slice(),
+        note: 'Valt de 1e in het weekend (of op een bankfeestdag), dan de eerstvolgende werkdag.' },
+      { id: uid(), name: 'Gemeentelijke lasten', creditor: 'Gemeente Amersfoort', amount: 37.40, day: 30, approx: true, shift: 'none',
+        months: [2,3,4,5,6,7,8,9,10,11], note: 'Eind februari t/m eind november, rond de 30e.' },
+      empty('Zorgverzekering'), empty('Energie'), empty('Water'), empty('Internet & tv'),
+      empty('Mobiel abonnement'), empty('Verzekeringen'),
+    ],
+    checks: {},
+    orders: [],
+    returns: [],
+  };
+}
+let state;
+try { state = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { state = seed(); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast('Opslaan mislukt'); } };
+save();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* ============ Hulpfuncties ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = n => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n || 0);
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseISO = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => iso(new Date());
+const ymKey = (y, m) => `${y}-${pad(m)}`;
+const MONTHS = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
+const fmtDate = s => { if (!s) return ''; const d = parseISO(s); return `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const fmtDateY = s => { if (!s) return ''; const d = parseISO(s); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+const parseAmt = v => { if (v == null || String(v).trim() === '') return null; const n = Number(String(v).replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isFinite(n) ? Math.round(n * 100) / 100 : null; };
+const amtStr = n => n == null ? '' : String(n.toFixed(2)).replace('.', ',');
+const lastDay = (y, m) => new Date(y, m, 0).getDate();
+const DAYS = ['zo','ma','di','wo','do','vr','za'];
+
+// Pasen (Gregoriaans) – voor bankfeestdagen
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4,
+    f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30,
+    i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+    month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+// Dagen waarop banken geen incasso's verwerken (SEPA/TARGET2): nieuwjaar, Goede Vrijdag, 2e paasdag, 1 mei, kerst
+function isBankHoliday(d) {
+  const y = d.getFullYear(), md = `${d.getMonth() + 1}-${d.getDate()}`;
+  if (['1-1', '5-1', '12-25', '12-26'].includes(md)) return true;
+  const e = easter(y), gf = new Date(y, e.getMonth(), e.getDate() - 2), em = new Date(y, e.getMonth(), e.getDate() + 1);
+  return iso(d) === iso(gf) || iso(d) === iso(em);
+}
+const isWorkday = d => d.getDay() !== 0 && d.getDay() !== 6 && !isBankHoliday(d);
+
+function expectedDate(fc, y, m) {
+  if (!fc.day) return null;
+  const d = new Date(y, m - 1, Math.min(fc.day, lastDay(y, m)));
+  if (fc.shift === 'next-workday') while (!isWorkday(d)) d.setDate(d.getDate() + 1);
+  return iso(d);
+}
+const activeIn = (fc, m) => (fc.months || []).includes(m);
+
+/* ============ UI-basis ============ */
+let tab = 'fixed';
+let now = new Date();
+let viewY = now.getFullYear(), viewM = now.getMonth() + 1;
+let orderFilter = 'open', returnFilter = 'open';
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 1800); }
+function openSheet(html, onMount) { $('#sheet-body').innerHTML = html; $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); $('#sheet').scrollTop = 0; onMount && onMount($('#sheet-body')); }
+function closeSheet() { $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); }
+$('#scrim').onclick = closeSheet;
+
+document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
+
+const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+/* ============ Vaste lasten ============ */
+function monthRows(y, m) {
+  const checks = state.checks[ymKey(y, m)] || {};
+  return state.fixed.filter(fc => activeIn(fc, m)).map(fc => {
+    const c = checks[fc.id];
+    const exp = expectedDate(fc, y, m);
+    const amount = c && c.amount != null ? c.amount : fc.amount;
+    return { fc, c, exp, amount, paid: !!c, late: !c && exp && exp < today() };
+  }).sort((a, b) => (a.exp || '9999') .localeCompare(b.exp || '9999') || a.fc.name.localeCompare(b.fc.name));
+}
+
+function renderFixed() {
+  const rows = monthRows(viewY, viewM);
+  const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
+  const paid = rows.filter(r => r.paid).reduce((s, r) => s + (r.amount || 0), 0);
+  const open = rows.filter(r => !r.paid), done = rows.filter(r => r.paid);
+  const isCur = viewY === now.getFullYear() && viewM === now.getMonth() + 1;
+  const label = new Date(viewY, viewM - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
+  const pct = total ? Math.round(paid / total * 100) : 0;
+
+  const item = r => {
+    const fc = r.fc;
+    let sub = [];
+    if (fc.creditor) sub.push(esc(fc.creditor));
+    if (r.paid) sub.push(`afgeschreven ${fmtDate(r.c.date)}`);
+    else if (r.exp) {
+      const d = parseISO(r.exp);
+      sub.push(`${fc.approx ? 'rond ' : ''}${DAYS[d.getDay()]} ${fmtDate(r.exp)}`);
+    } else sub.push('geen vaste datum');
+    const lateP = r.late ? '<span class="pill orange">datum voorbij</span>' : '';
+    const amt = r.amount == null ? '<span class="pill">invullen</span>' : eur(r.amount);
+    return `<div class="item ${r.paid ? 'paid' : ''} ${r.amount == null ? 'empty' : ''}" data-id="${fc.id}">
+      <button class="check ${r.paid ? 'on' : ''} ${r.late ? 'late' : ''}" data-check="${fc.id}" aria-label="Afvinken">${CHECK_SVG}</button>
+      <div class="main"><div class="t">${esc(fc.name) || 'Naamloos'}</div><div class="s">${lateP}${sub.join(' · ')}</div></div>
+      <div class="amt num">${amt}</div></div>`;
+  };
+
+  $('#v-fixed').innerHTML = `
+    <div class="monthbar">
+      <button class="iconbtn" id="prevM" aria-label="Vorige maand">‹</button>
+      <div style="text-align:center"><div class="lbl">${label}</div>${isCur ? '' : '<button class="todaybtn" id="curM">Naar deze maand</button>'}</div>
+      <button class="iconbtn" id="nextM" aria-label="Volgende maand">›</button>
+    </div>
+    <div class="summary">
+      <div class="row"><div><div class="k">Nog af te schrijven</div><div class="big num">${eur(total - paid)}</div></div>
+      <div style="text-align:right"><div class="k">${done.length} van ${rows.length}</div><div class="num" style="font-weight:600">${pct}%</div></div></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="trio"><div>Totaal<b class="num">${eur(total)}</b></div><div>Afgeschreven<b class="num">${eur(paid)}</b></div><div>Open<b class="num">${open.length}</b></div></div>
+    </div>
+    ${open.length ? `<div class="section-h">Nog af te schrijven</div><div class="list">${open.map(item).join('')}</div>` : ''}
+    ${done.length ? `<div class="section-h">Afgeschreven</div><div class="list">${done.map(item).join('')}</div>` : ''}
+    ${!rows.length ? '<div class="emptystate">Geen vaste lasten in deze maand.</div>' : ''}
+    <button class="addbtn" id="addFixed">＋ Vaste last toevoegen</button>`;
+
+  $('#prevM').onclick = () => { viewM--; if (viewM < 1) { viewM = 12; viewY--; } render(); };
+  $('#nextM').onclick = () => { viewM++; if (viewM > 12) { viewM = 1; viewY++; } render(); };
+  const cm = $('#curM'); if (cm) cm.onclick = () => { viewY = now.getFullYear(); viewM = now.getMonth() + 1; render(); };
+  $('#addFixed').onclick = () => editFixed(null);
+  $('#v-fixed').querySelectorAll('[data-check]').forEach(b => b.onclick = e => { e.stopPropagation(); quickToggle(b.dataset.check); });
+  $('#v-fixed').querySelectorAll('.item').forEach(el => el.onclick = () => monthSheet(el.dataset.id));
+}
+
+function defaultPaidDate(fc) {
+  const exp = expectedDate(fc, viewY, viewM);
+  const t = today(), k = ymKey(viewY, viewM);
+  if (t.startsWith(k)) return exp && exp <= t ? exp : t;
+  return exp || `${k}-01`;
+}
+function quickToggle(id) {
+  const k = ymKey(viewY, viewM);
+  const fc = state.fixed.find(f => f.id === id);
+  state.checks[k] = state.checks[k] || {};
+  if (state.checks[k][id]) { delete state.checks[k][id]; toast('Weer op open gezet'); }
+  else {
+    if (fc.amount == null) { monthSheet(id); return; }
+    state.checks[k][id] = { date: defaultPaidDate(fc), amount: null };
+    toast(`${fc.name} afgestreept`);
+  }
+  save(); render();
+}
+
+function monthSheet(id) {
+  const fc = state.fixed.find(f => f.id === id);
+  const k = ymKey(viewY, viewM);
+  const c = (state.checks[k] || {})[id];
+  const exp = expectedDate(fc, viewY, viewM);
+  const label = new Date(viewY, viewM - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
+  openSheet(`
+    <h2>${esc(fc.name) || 'Vaste last'}</h2>
+    <p class="hint">${esc(fc.creditor)}${fc.creditor ? ' · ' : ''}${label}${exp ? ` · verwacht ${fc.approx ? 'rond ' : ''}${fmtDate(exp)}` : ''}</p>
+    <label class="toggle">Afgeschreven <input type="checkbox" id="m-paid" ${c ? 'checked' : ''}></label>
+    <div class="two">
+      <div class="field"><label>Datum afschrijving</label><input type="date" id="m-date" value="${c ? c.date : defaultPaidDate(fc)}"></div>
+      <div class="field"><label>Bedrag deze maand</label><input inputmode="decimal" id="m-amt" placeholder="${fc.amount != null ? amtStr(fc.amount) : '0,00'}" value="${c && c.amount != null ? amtStr(c.amount) : ''}"></div>
+    </div>
+    <p class="hint">Laat het bedrag leeg als het gelijk is aan het vaste bedrag${fc.amount != null ? ` (${eur(fc.amount)})` : ''}.</p>
+    <div class="actions"><button class="btn ghost" id="m-edit">Vaste last bewerken</button><button class="btn primary" id="m-save">Opslaan</button></div>`,
+    root => {
+      root.querySelector('#m-amt').oninput = () => { root.querySelector('#m-paid').checked = true; };
+      root.querySelector('#m-save').onclick = () => {
+        state.checks[k] = state.checks[k] || {};
+        if (root.querySelector('#m-paid').checked) {
+          const amt = parseAmt(root.querySelector('#m-amt').value);
+          if (amt == null && fc.amount == null) { toast('Vul een bedrag in'); return; }
+          state.checks[k][id] = { date: root.querySelector('#m-date').value || defaultPaidDate(fc), amount: amt };
+        } else delete state.checks[k][id];
+        save(); closeSheet(); render();
+      };
+      root.querySelector('#m-edit').onclick = () => editFixed(id);
+    });
+}
+
+function editFixed(id) {
+  const isNew = !id;
+  const fc = isNew ? { id: uid(), name: '', creditor: '', amount: null, day: null, approx: false, shift: 'none', months: [1,2,3,4,5,6,7,8,9,10,11,12], note: '' }
+    : JSON.parse(JSON.stringify(state.fixed.find(f => f.id === id)));
+  openSheet(`
+    <h2>${isNew ? 'Nieuwe vaste last' : 'Vaste last bewerken'}</h2>
+    <div class="field"><label>Omschrijving</label><input id="f-name" value="${esc(fc.name)}" placeholder="bijv. Zorgverzekering"></div>
+    <div class="field"><label>Afschrijver / bedrijf</label><input id="f-cred" value="${esc(fc.creditor)}" placeholder="bijv. Zilveren Kruis"></div>
+    <div class="two">
+      <div class="field"><label>Bedrag (€)</label><input inputmode="decimal" id="f-amt" value="${amtStr(fc.amount)}" placeholder="0,00"></div>
+      <div class="field"><label>Dag van afschrijving</label><select id="f-day"><option value="">Wisselend</option>
+        ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${fc.day === i + 1 ? 'selected' : ''}>${i + 1}e</option>`).join('')}</select></div>
+    </div>
+    <p class="hint">Kies je bijv. de 30e, dan wordt het in februari de laatste dag van de maand.</p>
+    <label class="toggle">Weekend of feestdag → volgende werkdag <input type="checkbox" id="f-shift" ${fc.shift === 'next-workday' ? 'checked' : ''}></label>
+    <label class="toggle">Datum is bij benadering ("rond de…") <input type="checkbox" id="f-approx" ${fc.approx ? 'checked' : ''}></label>
+    <div class="field"><label>In welke maanden?</label><div class="months" id="f-months">
+      ${MONTHS.map((n, i) => `<button type="button" data-m="${i + 1}" class="${fc.months.includes(i + 1) ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="field"><label>Notitie</label><textarea id="f-note">${esc(fc.note)}</textarea></div>
+    <div class="actions">${isNew ? '' : '<button class="btn danger" id="f-del">Verwijderen</button>'}
+      <button class="btn ghost" id="f-cancel">Annuleren</button><button class="btn primary" id="f-save">Opslaan</button></div>`,
+    root => {
+      root.querySelectorAll('#f-months button').forEach(b => b.onclick = () => b.classList.toggle('on'));
+      root.querySelector('#f-cancel').onclick = closeSheet;
+      const del = root.querySelector('#f-del');
+      if (del) del.onclick = () => {
+        if (del.dataset.sure) { state.fixed = state.fixed.filter(f => f.id !== fc.id); Object.values(state.checks).forEach(c => delete c[fc.id]); save(); closeSheet(); render(); toast('Verwijderd'); }
+        else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; }
+      };
+      root.querySelector('#f-save').onclick = () => {
+        fc.name = root.querySelector('#f-name').value.trim();
+        if (!fc.name) { toast('Vul een omschrijving in'); return; }
+        fc.creditor = root.querySelector('#f-cred').value.trim();
+        fc.amount = parseAmt(root.querySelector('#f-amt').value);
+        fc.day = Number(root.querySelector('#f-day').value) || null;
+        fc.shift = root.querySelector('#f-shift').checked ? 'next-workday' : 'none';
+        fc.approx = root.querySelector('#f-approx').checked;
+        fc.months = [...root.querySelectorAll('#f-months button.on')].map(b => Number(b.dataset.m));
+        fc.note = root.querySelector('#f-note').value.trim();
+        if (isNew) state.fixed.push(fc); else state.fixed[state.fixed.findIndex(f => f.id === fc.id)] = fc;
+        save(); closeSheet(); render(); toast('Opgeslagen');
+      };
+    });
+}
+
+/* ============ Bestellingen ============ */
+const ORDER_STATUS = { besteld: ['Besteld', 'blue'], verzonden: ['Onderweg', 'blue'], bezorgd: ['Bezorgd', 'green'], geannuleerd: ['Geannuleerd', ''] };
+const PAY_STATUS = { 'te-betalen': ['Nog betalen', 'orange'], betaald: ['Betaald', 'green'], terugbetaald: ['Terugbetaald', 'green'] };
+const PAY_METHODS = ['iDEAL', 'Achteraf betalen (Klarna/Riverty)', 'Creditcard', 'PayPal', 'Cadeaukaart', 'Anders'];
+const orderOpen = o => o.status !== 'geannuleerd' && (o.status !== 'bezorgd' || o.payStatus === 'te-betalen');
+
+function renderOrders() {
+  const toPay = state.orders.filter(o => o.payStatus === 'te-betalen' && o.status !== 'geannuleerd');
+  const toPaySum = toPay.reduce((s, o) => s + (o.amount || 0), 0);
+  const nextDue = toPay.map(o => o.dueDate).filter(Boolean).sort()[0];
+  const underway = state.orders.filter(o => ['besteld', 'verzonden'].includes(o.status)).length;
+  let list = state.orders.slice();
+  if (orderFilter === 'open') list = list.filter(orderOpen);
+  if (orderFilter === 'pay') list = toPay.slice();
+  list.sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''));
+
+  $('#v-orders').innerHTML = `
+    <div class="summary"><div class="row"><div><div class="k">Nog te betalen</div><div class="big num">${eur(toPaySum)}</div></div>
+      <div style="text-align:right"><div class="k">Onderweg</div><div class="num" style="font-weight:600">${underway}</div></div></div>
+      ${nextDue ? `<div class="k" style="margin-top:8px">Eerstvolgende betaaldatum: <b style="color:${nextDue < today() ? 'var(--warn)' : 'var(--ink)'}">${fmtDateY(nextDue)}</b></div>` : ''}</div>
+    <div class="chips">${[['open', 'Lopend'], ['pay', 'Nog betalen'], ['all', 'Alles']].map(([k, l]) => `<button class="chip ${orderFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+    ${list.length ? `<div class="list">${list.map(o => {
+      const st = ORDER_STATUS[o.status] || ['', ''], ps = PAY_STATUS[o.payStatus] || ['', ''];
+      const hasRet = state.returns.some(r => r.orderId === o.id);
+      const due = o.payStatus === 'te-betalen' && o.dueDate ? ` · betalen vóór ${fmtDate(o.dueDate)}` : '';
+      return `<div class="item" data-id="${o.id}"><div class="main"><div class="t">${esc(o.shop)}${o.item ? ' – ' + esc(o.item) : ''}</div>
+        <div class="s"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${ps[1]}">${ps[0]}</span>${hasRet ? '<span class="pill">Retour</span>' : ''}${fmtDate(o.orderDate)}${due}</div></div>
+        <div class="amt num">${eur(o.amount)}</div></div>`;
+    }).join('')}</div>` : `<div class="emptystate">${state.orders.length ? 'Niets in deze lijst.' : 'Nog geen bestellingen.<br>Voeg je eerste bestelling toe.'}</div>`}
+    <button class="addbtn" id="addOrder">＋ Bestelling toevoegen</button>`;
+  $('#v-orders').querySelectorAll('.chip').forEach(c => c.onclick = () => { orderFilter = c.dataset.f; render(); });
+  $('#v-orders').querySelectorAll('.item').forEach(el => el.onclick = () => editOrder(el.dataset.id));
+  $('#addOrder').onclick = () => editOrder(null);
+}
+
+const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${v[0]}</option>`).join('');
+
+function editOrder(id) {
+  const isNew = !id;
+  const o = isNew ? { id: uid(), shop: '', item: '', orderNo: '', orderDate: today(), amount: null, status: 'besteld', payStatus: 'betaald', payMethod: 'iDEAL', dueDate: '', paidDate: '', tracking: '', note: '' }
+    : { ...state.orders.find(x => x.id === id) };
+  openSheet(`
+    <h2>${isNew ? 'Nieuwe bestelling' : 'Bestelling'}</h2>
+    <div class="two"><div class="field"><label>Winkel</label><input id="o-shop" value="${esc(o.shop)}" placeholder="bijv. Bol"></div>
+      <div class="field"><label>Bedrag (€)</label><input inputmode="decimal" id="o-amt" value="${amtStr(o.amount)}" placeholder="0,00"></div></div>
+    <div class="field"><label>Wat heb je besteld?</label><input id="o-item" value="${esc(o.item)}" placeholder="bijv. Hardloopschoenen"></div>
+    <div class="two"><div class="field"><label>Besteldatum</label><input type="date" id="o-date" value="${o.orderDate}"></div>
+      <div class="field"><label>Bestelnummer</label><input id="o-no" value="${esc(o.orderNo)}"></div></div>
+    <div class="field"><label>Status bestelling</label><select id="o-status">${opt(ORDER_STATUS, o.status)}</select></div>
+    <div class="two"><div class="field"><label>Betaling</label><select id="o-pay">${opt(PAY_STATUS, o.payStatus)}</select></div>
+      <div class="field"><label>Betaalwijze</label><select id="o-method">${PAY_METHODS.map(m => `<option ${m === o.payMethod ? 'selected' : ''}>${m}</option>`).join('')}</select></div></div>
+    <div class="two"><div class="field" id="o-due-w"><label>Betalen vóór</label><input type="date" id="o-due" value="${o.dueDate}"></div>
+      <div class="field" id="o-paid-w"><label>Betaald op</label><input type="date" id="o-paid" value="${o.paidDate}"></div></div>
+    <div class="field"><label>Track & trace</label><input id="o-track" value="${esc(o.tracking)}" placeholder="code of link"></div>
+    <div class="field"><label>Notitie</label><textarea id="o-note">${esc(o.note)}</textarea></div>
+    ${isNew ? '' : '<button class="btn ghost" style="width:100%" id="o-ret">↩︎ Retour aanmelden voor deze bestelling</button>'}
+    <div class="actions">${isNew ? '' : '<button class="btn danger" id="o-del">Verwijderen</button>'}
+      <button class="btn ghost" id="o-cancel">Annuleren</button><button class="btn primary" id="o-save">Opslaan</button></div>`,
+    root => {
+      const sync = () => { const p = root.querySelector('#o-pay').value; root.querySelector('#o-due-w').style.opacity = p === 'te-betalen' ? 1 : .45; };
+      root.querySelector('#o-pay').onchange = () => { if (root.querySelector('#o-pay').value === 'betaald' && !root.querySelector('#o-paid').value) root.querySelector('#o-paid').value = today(); sync(); };
+      root.querySelector('#o-method').onchange = () => { if (root.querySelector('#o-method').value.startsWith('Achteraf')) { root.querySelector('#o-pay').value = 'te-betalen'; if (!root.querySelector('#o-due').value) { const d = parseISO(root.querySelector('#o-date').value || today()); d.setDate(d.getDate() + 30); root.querySelector('#o-due').value = iso(d); } sync(); } };
+      sync();
+      const read = () => {
+        o.shop = root.querySelector('#o-shop').value.trim(); o.item = root.querySelector('#o-item').value.trim();
+        o.amount = parseAmt(root.querySelector('#o-amt').value); o.orderDate = root.querySelector('#o-date').value;
+        o.orderNo = root.querySelector('#o-no').value.trim(); o.status = root.querySelector('#o-status').value;
+        o.payStatus = root.querySelector('#o-pay').value; o.payMethod = root.querySelector('#o-method').value;
+        o.dueDate = root.querySelector('#o-due').value; o.paidDate = root.querySelector('#o-paid').value;
+        o.tracking = root.querySelector('#o-track').value.trim(); o.note = root.querySelector('#o-note').value.trim();
+      };
+      const store = () => { read(); if (!o.shop) { toast('Vul een winkel in'); return false; }
+        if (isNew) state.orders.push(o); else state.orders[state.orders.findIndex(x => x.id === o.id)] = o; save(); return true; };
+      root.querySelector('#o-cancel').onclick = closeSheet;
+      root.querySelector('#o-save').onclick = () => { if (store()) { closeSheet(); render(); toast('Opgeslagen'); } };
+      const ret = root.querySelector('#o-ret'); if (ret) ret.onclick = () => { if (store()) editReturn(null, o); };
+      const del = root.querySelector('#o-del');
+      if (del) del.onclick = () => { if (del.dataset.sure) { state.orders = state.orders.filter(x => x.id !== o.id); save(); closeSheet(); render(); toast('Verwijderd'); } else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; } };
+    });
+}
+
+/* ============ Retouren ============ */
+const RET_STATUS = { aangemeld: ['Aangemeld', 'blue'], verzonden: ['Teruggestuurd', 'blue'], ontvangen: ['Ontvangen door winkel', 'blue'], afgerond: ['Afgerond', 'green'], afgewezen: ['Afgewezen', ''] };
+const REFUND = { wachten: ['Geld nog niet terug', 'orange'], deels: ['Deels terug', 'orange'], ontvangen: ['Geld terug', 'green'], nvt: ['Niet van toepassing', ''] };
+const retOpen = r => r.status !== 'afgewezen' && (r.status !== 'afgerond' || ['wachten', 'deels'].includes(r.refund));
+
+function renderReturns() {
+  const waiting = state.returns.filter(r => ['wachten', 'deels'].includes(r.refund) && r.status !== 'afgewezen');
+  const owed = waiting.reduce((s, r) => s + Math.max(0, (r.amount || 0) - (r.refundAmount || 0)), 0);
+  let list = state.returns.slice();
+  if (returnFilter === 'open') list = list.filter(retOpen);
+  if (returnFilter === 'money') list = waiting.slice();
+  list.sort((a, b) => (b.returnDate || '').localeCompare(a.returnDate || ''));
+  const daysSince = s => s ? Math.floor((new Date() - parseISO(s)) / 864e5) : null;
+
+  $('#v-returns').innerHTML = `
+    <div class="summary"><div class="row"><div><div class="k">Nog terug te krijgen</div><div class="big num">${eur(owed)}</div></div>
+      <div style="text-align:right"><div class="k">Lopende retouren</div><div class="num" style="font-weight:600">${state.returns.filter(retOpen).length}</div></div></div></div>
+    <div class="chips">${[['open', 'Lopend'], ['money', 'Wacht op geld'], ['all', 'Alles']].map(([k, l]) => `<button class="chip ${returnFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+    ${list.length ? `<div class="list">${list.map(r => {
+      const st = RET_STATUS[r.status] || ['', ''], rf = REFUND[r.refund] || ['', ''];
+      const ds = daysSince(r.returnDate);
+      const wait = ['wachten', 'deels'].includes(r.refund) && ds != null && ds >= 0 ? ` · ${ds} dagen geleden` : '';
+      const back = r.refund === 'ontvangen' && r.refundDate ? ` · terug op ${fmtDate(r.refundDate)}` : '';
+      return `<div class="item" data-id="${r.id}"><div class="main"><div class="t">${esc(r.shop)}${r.item ? ' – ' + esc(r.item) : ''}</div>
+        <div class="s"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${rf[1]}">${rf[0]}</span>${fmtDate(r.returnDate)}${wait}${back}</div></div>
+        <div class="amt num">${eur(r.amount)}${r.refund === 'deels' ? `<small>${eur(r.refundAmount)} terug</small>` : ''}</div></div>`;
+    }).join('')}</div>` : `<div class="emptystate">${state.returns.length ? 'Niets in deze lijst.' : 'Nog geen retouren.<br>Tip: open een bestelling en tik op "Retour aanmelden".'}</div>`}
+    <button class="addbtn" id="addRet">＋ Retour toevoegen</button>`;
+  $('#v-returns').querySelectorAll('.chip').forEach(c => c.onclick = () => { returnFilter = c.dataset.f; render(); });
+  $('#v-returns').querySelectorAll('.item').forEach(el => el.onclick = () => editReturn(el.dataset.id));
+  $('#addRet').onclick = () => editReturn(null);
+}
+
+function editReturn(id, fromOrder) {
+  const isNew = !id;
+  const r = isNew ? { id: uid(), orderId: fromOrder ? fromOrder.id : '', shop: fromOrder ? fromOrder.shop : '', item: fromOrder ? fromOrder.item : '',
+    amount: fromOrder ? fromOrder.amount : null, returnDate: today(), status: 'aangemeld', refund: 'wachten', refundAmount: null, refundDate: '', tracking: '', note: '' }
+    : { ...state.returns.find(x => x.id === id) };
+  const orderOpts = state.orders.slice().sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''))
+    .map(o => `<option value="${o.id}" ${o.id === r.orderId ? 'selected' : ''}>${esc(o.shop)}${o.item ? ' – ' + esc(o.item) : ''} (${fmtDate(o.orderDate)})</option>`).join('');
+  openSheet(`
+    <h2>${isNew ? 'Nieuwe retour' : 'Retour'}</h2>
+    ${state.orders.length ? `<div class="field"><label>Hoort bij bestelling</label><select id="r-order"><option value="">— geen —</option>${orderOpts}</select></div>` : ''}
+    <div class="two"><div class="field"><label>Winkel</label><input id="r-shop" value="${esc(r.shop)}"></div>
+      <div class="field"><label>Retourbedrag (€)</label><input inputmode="decimal" id="r-amt" value="${amtStr(r.amount)}" placeholder="0,00"></div></div>
+    <div class="field"><label>Artikel</label><input id="r-item" value="${esc(r.item)}"></div>
+    <div class="two"><div class="field"><label>Retourdatum</label><input type="date" id="r-date" value="${r.returnDate}"></div>
+      <div class="field"><label>Track & trace</label><input id="r-track" value="${esc(r.tracking)}"></div></div>
+    <div class="field"><label>Status retour</label><select id="r-status">${opt(RET_STATUS, r.status)}</select></div>
+    <div class="field"><label>Geld retour</label><select id="r-refund">${opt(REFUND, r.refund)}</select></div>
+    <div class="two"><div class="field"><label>Bedrag terug ontvangen</label><input inputmode="decimal" id="r-ramt" value="${amtStr(r.refundAmount)}" placeholder="0,00"></div>
+      <div class="field"><label>Terug ontvangen op</label><input type="date" id="r-rdate" value="${r.refundDate}"></div></div>
+    <div class="field"><label>Notitie</label><textarea id="r-note">${esc(r.note)}</textarea></div>
+    <div class="actions">${isNew ? '' : '<button class="btn danger" id="r-del">Verwijderen</button>'}
+      <button class="btn ghost" id="r-cancel">Annuleren</button><button class="btn primary" id="r-save">Opslaan</button></div>`,
+    root => {
+      const sel = root.querySelector('#r-order');
+      if (sel) sel.onchange = () => { const o = state.orders.find(x => x.id === sel.value); if (o) { root.querySelector('#r-shop').value = o.shop; root.querySelector('#r-item').value = o.item; if (o.amount != null) root.querySelector('#r-amt').value = amtStr(o.amount); } };
+      root.querySelector('#r-refund').onchange = () => {
+        const v = root.querySelector('#r-refund').value;
+        if (v === 'ontvangen') { if (!root.querySelector('#r-ramt').value) root.querySelector('#r-ramt').value = root.querySelector('#r-amt').value; if (!root.querySelector('#r-rdate').value) root.querySelector('#r-rdate').value = today(); }
+      };
+      root.querySelector('#r-cancel').onclick = closeSheet;
+      root.querySelector('#r-save').onclick = () => {
+        r.orderId = sel ? sel.value : r.orderId; r.shop = root.querySelector('#r-shop').value.trim(); r.item = root.querySelector('#r-item').value.trim();
+        if (!r.shop) { toast('Vul een winkel in'); return; }
+        r.amount = parseAmt(root.querySelector('#r-amt').value); r.returnDate = root.querySelector('#r-date').value;
+        r.tracking = root.querySelector('#r-track').value.trim(); r.status = root.querySelector('#r-status').value;
+        r.refund = root.querySelector('#r-refund').value; r.refundAmount = parseAmt(root.querySelector('#r-ramt').value);
+        r.refundDate = root.querySelector('#r-rdate').value; r.note = root.querySelector('#r-note').value.trim();
+        if (r.refund === 'ontvangen' && r.refundAmount == null) r.refundAmount = r.amount;
+        if (isNew) state.returns.push(r); else state.returns[state.returns.findIndex(x => x.id === r.id)] = r;
+        save(); closeSheet(); tab = 'returns'; render(); toast('Opgeslagen');
+      };
+      const del = root.querySelector('#r-del');
+      if (del) del.onclick = () => { if (del.dataset.sure) { state.returns = state.returns.filter(x => x.id !== r.id); save(); closeSheet(); render(); toast('Verwijderd'); } else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; } };
+    });
+}
+
+/* ============ Backup ============ */
+function renderSettings() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone || !!window.Capacitor;
+  $('#v-settings').innerHTML = `
+    <div class="card"><h3>Backup maken</h3><p>Je gegevens staan alleen op deze telefoon. Maak af en toe een backup, bijvoorbeeld naar iCloud Drive of je mail.</p>
+      <button class="btn primary" style="width:100%" id="s-export">Backup exporteren</button></div>
+    <div class="card"><h3>Backup terugzetten</h3><p>Kies een eerder geëxporteerd backupbestand (.json). Dit vervangt de huidige gegevens.</p>
+      <button class="btn ghost" style="width:100%" id="s-import">Backup kiezen…</button><input type="file" id="s-file" accept="application/json,.json" hidden></div>
+    ${standalone ? '' : `<div class="card"><h3>Op je beginscherm zetten</h3><p>Open deze pagina in Safari, tik op het deel-icoon (vierkant met pijl) en kies <b>Zet op beginscherm</b>. Daarna werkt de app als een gewone app, ook offline.</p></div>`}
+    <div class="card"><h3>Overzicht</h3><p class="num">${state.fixed.length} vaste lasten · ${state.orders.length} bestellingen · ${state.returns.length} retouren</p>
+      <button class="btn danger" style="padding:0" id="s-reset">Alles wissen en opnieuw beginnen</button></div>`;
+  $('#s-export').onclick = exportData;
+  $('#s-import').onclick = () => $('#s-file').click();
+  $('#s-file').onchange = e => importData(e.target.files[0]);
+  const rs = $('#s-reset');
+  rs.onclick = () => { if (rs.dataset.sure) { state = seed(); save(); render(); toast('Gewist'); } else { rs.dataset.sure = 1; rs.textContent = 'Tik nogmaals om alles te wissen'; } };
+}
+async function exportData() {
+  const name = `budget-backup-${today()}.json`;
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  try {
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Budget backup' }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function importData(file) {
+  if (!file) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    try { const d = JSON.parse(fr.result); if (!Array.isArray(d.fixed) || !d.checks) throw 0;
+      state = { version: 1, fixed: d.fixed, checks: d.checks, orders: d.orders || [], returns: d.returns || [] }; save(); render(); toast('Backup teruggezet'); }
+    catch { toast('Dit is geen geldig backupbestand'); }
+  };
+  fr.readAsText(file);
+}
+
+/* ============ Render ============ */
+const TITLES = { fixed: 'Vaste lasten', orders: 'Bestellingen', returns: 'Retouren', settings: 'Backup' };
+function badges() {
+  const n = new Date(), y = n.getFullYear(), m = n.getMonth() + 1;
+  const late = monthRows(y, m).filter(r => r.late).length;
+  const pay = state.orders.filter(o => o.payStatus === 'te-betalen' && o.status !== 'geannuleerd').length;
+  const money = state.returns.filter(r => ['wachten', 'deels'].includes(r.refund) && r.status !== 'afgewezen').length;
+  [['b-fixed', late], ['b-orders', pay], ['b-returns', money]].forEach(([id, v]) => { const b = document.getElementById(id); b.hidden = !v; b.textContent = v; });
+}
+function render() {
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + tab));
+  $('#title').textContent = TITLES[tab];
+  $('#subtitle').textContent = new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+  ({ fixed: renderFixed, orders: renderOrders, returns: renderReturns, settings: renderSettings })[tab]();
+  badges();
+}
+render();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { now = new Date(); render(); } });
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

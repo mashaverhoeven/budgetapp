@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F4F1EA">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Budget">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Budget</title>
+<style>
+:root{
+  --bg:#F4F1EA; --card:#FFFFFF; --ink:#1D2321; --muted:#6B716D; --line:#E4DFD4;
+  --accent:#1F6F5C; --accent-soft:#DCEDE6; --warn:#B4541F; --warn-soft:#F7E3D6;
+  --info:#2F5E8C; --info-soft:#DDE8F3; --done:#8A918C; --on-accent:#FFFFFF;
+  --r:16px; --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#141816; --card:#1E2320; --ink:#EEF0EC; --muted:#9AA19C; --line:#2E3430;
+    --accent:#5CC2A3; --accent-soft:#1E3A31; --warn:#F09A62; --warn-soft:#3D2A1D;
+    --info:#86B4E0; --info-soft:#1F2E3D; --done:#6F7672; --on-accent:#0E1F19; }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif}
+body{padding-top:var(--safe-t);padding-bottom:calc(76px + var(--safe-b));min-height:100vh}
+button{font:inherit;color:inherit}
+.num{font-variant-numeric:tabular-nums}
+header.top{padding:18px 18px 6px}
+header.top h1{margin:0;font-size:30px;letter-spacing:-.02em;font-weight:700}
+header.top .sub{color:var(--muted);font-size:14px;margin-top:2px}
+main{padding:6px 14px 20px}
+.view{display:none}.view.active{display:block}
+
+/* month switcher */
+.monthbar{display:flex;align-items:center;justify-content:space-between;margin:6px 0 12px}
+.monthbar .lbl{font-weight:650;font-size:18px;text-transform:capitalize}
+.iconbtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);
+  display:grid;place-items:center;font-size:18px;cursor:pointer}
+.todaybtn{border:none;background:none;color:var(--accent);font-weight:600;font-size:14px;padding:4px 8px;cursor:pointer}
+
+/* summary */
+.summary{background:var(--card);border-radius:var(--r);padding:16px;margin-bottom:14px;border:1px solid var(--line)}
+.summary .row{display:flex;justify-content:space-between;align-items:baseline}
+.summary .big{font-size:26px;font-weight:700;letter-spacing:-.01em}
+.summary .k{color:var(--muted);font-size:13px}
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:12px 0 10px}
+.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .3s}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.trio div{font-size:13px;color:var(--muted)}
+.trio b{display:block;color:var(--ink);font-size:15px}
+
+/* list */
+.section-h{display:flex;justify-content:space-between;align-items:center;margin:18px 4px 8px;
+  font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.list{background:var(--card);border-radius:var(--r);border:1px solid var(--line);overflow:hidden}
+.item{display:flex;align-items:center;gap:12px;padding:13px 14px;border-top:1px solid var(--line);cursor:pointer}
+.item:first-child{border-top:none}
+.item .main{flex:1;min-width:0}
+.item .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .s{font-size:13px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .amt{font-weight:600;text-align:right;white-space:nowrap}
+.item .amt small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.item.paid .t{text-decoration:line-through;color:var(--done)}
+.item.paid .amt{color:var(--done)}
+.item.empty .t{color:var(--muted);font-style:italic}
+
+.check{width:30px;height:30px;flex:none;border-radius:50%;border:2px solid var(--line);background:transparent;
+  display:grid;place-items:center;cursor:pointer;transition:all .15s}
+.check svg{width:16px;height:16px;opacity:0;stroke:var(--on-accent);stroke-width:3;fill:none}
+.check.on{background:var(--accent);border-color:var(--accent)}
+.check.on svg{opacity:1}
+.check.late{border-color:var(--warn)}
+
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;
+  background:var(--line);color:var(--muted);margin-right:4px}
+.pill.green{background:var(--accent-soft);color:var(--accent)}
+.pill.orange{background:var(--warn-soft);color:var(--warn)}
+.pill.blue{background:var(--info-soft);color:var(--info)}
+
+.chips{display:flex;gap:8px;margin:4px 0 12px;overflow-x:auto}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:7px 14px;font-size:14px;
+  white-space:nowrap;cursor:pointer}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+.addbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:12px;padding:14px;
+  border-radius:var(--r);border:1.5px dashed var(--line);background:transparent;color:var(--accent);font-weight:600;cursor:pointer}
+.emptystate{text-align:center;color:var(--muted);padding:34px 20px;font-size:15px}
+
+/* tabbar */
+nav.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);
+  background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border-top:1px solid var(--line);padding:6px 4px calc(6px + var(--safe-b));z-index:10}
+nav.tabs button{border:none;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;
+  font-size:11px;color:var(--muted);padding:4px 0;cursor:pointer;position:relative}
+nav.tabs svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav.tabs button.on{color:var(--accent)}
+nav.tabs .badge{position:absolute;top:0;left:calc(50% + 8px);background:var(--warn);color:#fff;font-size:10px;
+  font-weight:700;border-radius:99px;min-width:16px;height:16px;line-height:16px;padding:0 4px}
+
+/* sheet */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:92vh;overflow-y:auto;background:var(--bg);
+  border-radius:20px 20px 0 0;padding:8px 18px calc(24px + var(--safe-b));transform:translateY(105%);
+  transition:transform .25s cubic-bezier(.2,.8,.2,1);z-index:21;max-width:640px;margin:0 auto}
+.sheet.on{transform:none}
+.sheet .grab{width:40px;height:5px;border-radius:99px;background:var(--line);margin:4px auto 10px}
+.sheet h2{margin:0 0 14px;font-size:20px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:13px;color:var(--muted);margin:0 0 5px 2px}
+.field input,.field select,.field textarea{width:100%;font:inherit;font-size:16px;padding:12px;border-radius:12px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);-webkit-appearance:none;appearance:none}
+.field textarea{min-height:70px;resize:vertical}
+.field select{padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%236B716D' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.months{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.months button{padding:8px 0;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:13px;cursor:pointer}
+.months button.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.toggle{display:flex;align-items:center;justify-content:space-between;padding:12px;border-radius:12px;
+  border:1px solid var(--line);background:var(--card);margin-bottom:12px;font-size:15px}
+.toggle input{width:22px;height:22px;accent-color:var(--accent)}
+.actions{display:flex;gap:10px;margin-top:16px}
+.btn{flex:1;padding:14px;border-radius:14px;border:none;font-weight:650;font-size:16px;cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--on-accent)}
+.btn.ghost{background:var(--card);border:1px solid var(--line)}
+.btn.danger{background:none;color:var(--warn);flex:0 0 auto;padding:14px 8px}
+.hint{font-size:13px;color:var(--muted);margin:-4px 2px 12px}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px}
+.card h3{margin:0 0 6px;font-size:16px}
+.card p{margin:0 0 12px;color:var(--muted);font-size:14px}
+.toast{position:fixed;left:50%;bottom:calc(90px + var(--safe-b));transform:translateX(-50%) translateY(20px);
+  background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:14px;opacity:0;
+  transition:all .2s;z-index:30;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<header class="top"><h1 id="title">Vaste lasten</h1><div class="sub" id="subtitle"></div></header>
+<main>
+  <section class="view active" id="v-fixed"></section>
+  <section class="view" id="v-orders"></section>
+  <section class="view" id="v-returns"></section>
+  <section class="view" id="v-settings"></section>
+</main>
+
+<nav class="tabs">
+  <button data-tab="fixed" class="on"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/></svg>Vaste lasten<span class="badge" id="b-fixed" hidden></span></button>
+  <button data-tab="orders"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg>Bestellingen<span class="badge" id="b-orders" hidden></span></button>
+  <button data-tab="returns"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg>Retouren<span class="badge" id="b-returns" hidden></span></button>
+  <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>Backup</button>
+</nav>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
