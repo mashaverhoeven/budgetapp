@@ -1,0 +1,6 @@
+{
+  "appId": "nl.eigen.budget",
+  "appName": "Budget",
+  "webDir": "www",
+  "ios": { "contentInset": "never", "backgroundColor": "#F4F1EA" }
+}
