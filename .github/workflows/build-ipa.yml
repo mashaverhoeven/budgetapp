@@ -1,55 +1,22 @@
-yaml
-name: iPhone-app bouwen (.ipa)
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['www/**', 'ios/**', 'capacitor.config.json', 'package.json']
-
-jobs:
-  build:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Afhankelijkheden installeren
-        run: npm install --no-audit --no-fund
-
-      - name: iOS-project klaarzetten
-        run: |
-          if [ ! -d ios/App/App.xcodeproj ]; then
-            npx cap add ios --packagemanager SPM || true
-          fi
-          test -d ios/App/App.xcodeproj
-          mkdir -p assets
-          [ -f assets/icon.png ] || cp www/icons/icon-1024.png assets/icon.png
-          npx capacitor-assets generate --ios --iconBackgroundColor '#1F6F5C' --splashBackgroundColor '#F4F1EA' || true
-          npx cap copy ios
-
-      - name: App bouwen (zonder ondertekening)
-        run: |
-          xcodebuild \
-            -project ios/App/App.xcodeproj \
-            -scheme App \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
-
-      - name: .ipa maken
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
-          zip -qry Budget.ipa Payload
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Budget-ipa
-          path: Budget.ipa
+json
+{
+ "name": "iPhone-app bouwen (.ipa)",
+ "jobs": {
+  "build": {
+   "runs-on": "macos-15",
+   "steps": [
+    { "uses": "actions/checkout@v4" },
+    { "uses": "actions/setup-node@v4", "with": { "node-version": 22 } },
+    { "name": "Afhankelijkheden installeren", "run": "npm install --no-audit --no-fund" },
+    { "name": "iOS-project klaarzetten", "run": "if [ ! -d ios/App/App.xcodeproj ]; then\n  npx cap add ios --packagemanager SPM || true\nfi\ntest -d ios/App/App.xcodeproj\nmkdir -p assets\n[ -f assets/icon.png ] || cp www/icons/icon-1024.png assets/icon.png\nnpx capacitor-assets generate --ios --iconBackgroundColor '#1F6F5C' --splashBackgroundColor '#F4F1EA' || true\nnpx cap copy ios\n" },
+    { "name": "App bouwen (zonder ondertekening)", "run": "xcodebuild \\\n  -project ios/App/App.xcodeproj \\\n  -scheme App \\\n  -configuration Release \\\n  -sdk iphoneos \\\n  -destination 'generic/platform=iOS' \\\n  -derivedDataPath build \\\n  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=\"\" \\\n  build\n" },
+    { "name": ".ipa maken", "run": "mkdir -p Payload\ncp -R build/Build/Products/Release-iphoneos/App.app Payload/\nzip -qry Budget.ipa Payload\n" },
+    { "uses": "actions/upload-artifact@v4", "with": { "name": "Budget-ipa", "path": "Budget.ipa" } }
+   ]
+  }
+ },
+ "on": {
+  "workflow_dispatch": null,
+  "push": { "branches": ["main"], "paths": ["www/**", "ios/**", "capacitor.config.json", "package.json"] }
+ }
+}
