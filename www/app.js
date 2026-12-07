@@ -73,7 +73,7 @@ const activeIn = (fc, m) => (fc.months || []).includes(m);
 let tab = 'fixed';
 let now = new Date();
 let viewY = now.getFullYear(), viewM = now.getMonth() + 1;
-let orderFilter = 'open', returnFilter = 'open';
+let orderFilter = 'open', returnFilter = 'open', fixedMode = 'month';
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 1800); }
 function openSheet(html, onMount) { $('#sheet-body').innerHTML = html; $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); $('#sheet').scrollTop = 0; onMount && onMount($('#sheet-body')); }
@@ -95,11 +95,54 @@ function monthRows(y, m) {
   }).sort((a, b) => (a.exp || '9999') .localeCompare(b.exp || '9999') || a.fc.name.localeCompare(b.fc.name));
 }
 
-function renderFixed() {
+function monthsLabel(ms) {
+  const m = (ms || []).slice().sort((a, b) => a - b);
+  if (m.length === 12) return 'elke maand';
+  if (!m.length) return 'geen maanden gekozen';
+  const contiguous = m.every((v, i) => i === 0 || v === m[i - 1] + 1);
+  if (contiguous && m.length > 2) return `${MONTHS[m[0] - 1]} t/m ${MONTHS[m[m.length - 1] - 1]}`;
+  return m.map(x => MONTHS[x - 1]).join(', ');
+}
+function scheduleLabel(fc) {
+  const parts = [monthsLabel(fc.months)];
+  if (fc.day) parts.push(`${fc.approx ? 'rond de' : 'op de'} ${fc.day}e`);
+  else parts.push('wisselende datum');
+  if (fc.shift === 'next-workday') parts.push('weekend → werkdag');
+  return parts.join(' · ');
+}
+const segHTML = () => `<div class="seg"><button data-mode="month" class="${fixedMode === 'month' ? 'on' : ''}">Per maand</button><button data-mode="all" class="${fixedMode === 'all' ? 'on' : ''}">Alle vaste lasten</button></div>`;
+function bindSeg() { $('#v-fixed').querySelectorAll('.seg button').forEach(b => b.onclick = () => { fixedMode = b.dataset.mode; render(); }); }
+
+function renderFixed() { fixedMode === 'all' ? renderFixedAll() : renderFixedMonth(); }
+
+function renderFixedAll() {
+  const list = state.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99) || a.name.localeCompare(b.name));
+  const yearTotal = list.reduce((s, f) => s + (f.amount || 0) * (f.months || []).length, 0);
+  const every = list.filter(f => (f.months || []).length === 12).reduce((s, f) => s + (f.amount || 0), 0);
+  const missing = list.filter(f => f.amount == null).length;
+  $('#v-fixed').innerHTML = `${segHTML()}
+    <div class="summary">
+      <div class="k">Gemiddeld per maand</div><div class="big num">${eur(yearTotal / 12)}</div>
+      <div class="trio" style="grid-template-columns:1fr 1fr;margin-top:12px"><div>Per jaar<b class="num">${eur(yearTotal)}</b></div><div>Elke maand vast<b class="num">${eur(every)}</b></div></div>
+      ${missing ? `<div class="k" style="margin-top:10px;color:var(--warn)">${missing} ${missing === 1 ? 'vaste last heeft' : 'vaste lasten hebben'} nog geen bedrag</div>` : ''}
+    </div>
+    <div class="section-h">${list.length} vaste lasten</div>
+    ${list.length ? `<div class="list">${list.map(f => `<div class="item ${f.amount == null ? 'empty' : ''}" data-id="${f.id}">
+      <div class="main"><div class="t">${esc(f.name) || 'Naamloos'}</div><div class="s">${f.creditor ? esc(f.creditor) + ' · ' : ''}${scheduleLabel(f)}</div></div>
+      <div class="amt num">${f.amount == null ? '<span class="pill">invullen</span>' : eur(f.amount)}${(f.months || []).length < 12 && f.amount != null ? `<small>${eur(f.amount * f.months.length)} p/j</small>` : ''}</div></div>`).join('')}</div>`
+      : '<div class="emptystate">Nog geen vaste lasten.</div>'}
+    <button class="addbtn" id="addFixed">＋ Vaste last toevoegen</button>`;
+  bindSeg();
+  $('#addFixed').onclick = () => editFixed(null);
+  $('#v-fixed').querySelectorAll('.item').forEach(el => el.onclick = () => editFixed(el.dataset.id));
+}
+
+function renderFixedMonth() {
   const rows = monthRows(viewY, viewM);
   const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
   const paid = rows.filter(r => r.paid).reduce((s, r) => s + (r.amount || 0), 0);
   const open = rows.filter(r => !r.paid), done = rows.filter(r => r.paid);
+  const missing = rows.filter(r => r.amount == null).length;
   const isCur = viewY === now.getFullYear() && viewM === now.getMonth() + 1;
   const label = new Date(viewY, viewM - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
   const pct = total ? Math.round(paid / total * 100) : 0;
@@ -121,23 +164,25 @@ function renderFixed() {
       <div class="amt num">${amt}</div></div>`;
   };
 
-  $('#v-fixed').innerHTML = `
+  $('#v-fixed').innerHTML = `${segHTML()}
     <div class="monthbar">
       <button class="iconbtn" id="prevM" aria-label="Vorige maand">‹</button>
       <div style="text-align:center"><div class="lbl">${label}</div>${isCur ? '' : '<button class="todaybtn" id="curM">Naar deze maand</button>'}</div>
       <button class="iconbtn" id="nextM" aria-label="Volgende maand">›</button>
     </div>
     <div class="summary">
-      <div class="row"><div><div class="k">Nog af te schrijven</div><div class="big num">${eur(total - paid)}</div></div>
-      <div style="text-align:right"><div class="k">${done.length} van ${rows.length}</div><div class="num" style="font-weight:600">${pct}%</div></div></div>
+      <div class="row"><div><div class="k">Totaal vaste lasten</div><div class="big num">${eur(total)}</div></div>
+      <div style="text-align:right"><div class="k">${done.length} van ${rows.length} afgestreept</div><div class="num" style="font-weight:600">${pct}%</div></div></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="trio"><div>Totaal<b class="num">${eur(total)}</b></div><div>Afgeschreven<b class="num">${eur(paid)}</b></div><div>Open<b class="num">${open.length}</b></div></div>
+      <div class="trio" style="grid-template-columns:1fr 1fr"><div>Afgeschreven<b class="num">${eur(paid)}</b></div><div>Nog af te schrijven<b class="num">${eur(total - paid)}</b></div></div>
+      ${missing ? `<div class="k" style="margin-top:10px;color:var(--warn)">${missing} ${missing === 1 ? 'regel heeft' : 'regels hebben'} nog geen bedrag en ${missing === 1 ? 'telt' : 'tellen'} niet mee</div>` : ''}
     </div>
     ${open.length ? `<div class="section-h">Nog af te schrijven</div><div class="list">${open.map(item).join('')}</div>` : ''}
     ${done.length ? `<div class="section-h">Afgeschreven</div><div class="list">${done.map(item).join('')}</div>` : ''}
     ${!rows.length ? '<div class="emptystate">Geen vaste lasten in deze maand.</div>' : ''}
     <button class="addbtn" id="addFixed">＋ Vaste last toevoegen</button>`;
 
+  bindSeg();
   $('#prevM').onclick = () => { viewM--; if (viewM < 1) { viewM = 12; viewY--; } render(); };
   $('#nextM').onclick = () => { viewM++; if (viewM > 12) { viewM = 1; viewY++; } render(); };
   const cm = $('#curM'); if (cm) cm.onclick = () => { viewY = now.getFullYear(); viewM = now.getMonth() + 1; render(); };
