@@ -8,6 +8,7 @@ function seed() {
   const empty = n => ({ id: uid(), name: n, creditor: '', amount: null, day: null, approx: false, shift: 'none', months: all.slice(), note: '' });
   return {
     version: 1,
+    settings: { startDay: 22 },
     fixed: [
       { id: uid(), name: 'Huur', creditor: 'Omnia', amount: 989.48, day: 1, approx: false, shift: 'next-workday', months: all.slice(),
         note: 'Valt de 1e in het weekend (of op een bankfeestdag), dan de eerstvolgende werkdag.' },
@@ -61,18 +62,39 @@ function isBankHoliday(d) {
 }
 const isWorkday = d => d.getDay() !== 0 && d.getDay() !== 6 && !isBankHoliday(d);
 
+/* Budgetmaand: begint op startdag (bv. 22) van de vorige kalendermaand */
+const startDay = () => (state.settings && state.settings.startDay) || 22;
+const prevYM = (y, m) => m === 1 ? [y - 1, 12] : [y, m - 1];
+const nextYM = (y, m) => m === 12 ? [y + 1, 1] : [y, m + 1];
+// In welke kalendermaand valt de afschrijving van deze vaste last voor budgetmaand (y,m)?
+function debitYM(fc, y, m) {
+  const sd = startDay();
+  return sd > 1 && fc.day && fc.day >= sd ? prevYM(y, m) : [y, m];
+}
+function periodRange(y, m) {
+  const sd = startDay();
+  if (sd <= 1) return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m - 1, lastDay(y, m)))];
+  const [py, pm] = prevYM(y, m);
+  return [iso(new Date(py, pm - 1, Math.min(sd, lastDay(py, pm)))), iso(new Date(y, m - 1, Math.min(sd - 1, lastDay(y, m))))];
+}
+function budgetMonthOf(date) {
+  const sd = startDay(), y = date.getFullYear(), m = date.getMonth() + 1;
+  return sd > 1 && date.getDate() >= sd ? nextYM(y, m) : [y, m];
+}
 function expectedDate(fc, y, m) {
   if (!fc.day) return null;
-  const d = new Date(y, m - 1, Math.min(fc.day, lastDay(y, m)));
+  const [dy, dm] = debitYM(fc, y, m);
+  const d = new Date(dy, dm - 1, Math.min(fc.day, lastDay(dy, dm)));
   if (fc.shift === 'next-workday') while (!isWorkday(d)) d.setDate(d.getDate() + 1);
   return iso(d);
 }
-const activeIn = (fc, m) => (fc.months || []).includes(m);
+// fc.months = kalendermaanden waarin de afschrijving plaatsvindt
+const activeIn = (fc, y, m) => (fc.months || []).includes(debitYM(fc, y, m)[1]);
 
 /* ============ UI-basis ============ */
 let tab = 'fixed';
 let now = new Date();
-let viewY = now.getFullYear(), viewM = now.getMonth() + 1;
+let [viewY, viewM] = budgetMonthOf(now);
 let orderFilter = 'open', returnFilter = 'open', fixedMode = 'month';
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 1800); }
@@ -87,7 +109,7 @@ const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></
 /* ============ Vaste lasten ============ */
 function monthRows(y, m) {
   const checks = state.checks[ymKey(y, m)] || {};
-  return state.fixed.filter(fc => activeIn(fc, m)).map(fc => {
+  return state.fixed.filter(fc => activeIn(fc, y, m)).map(fc => {
     const c = checks[fc.id];
     const exp = expectedDate(fc, y, m);
     const amount = c && c.amount != null ? c.amount : fc.amount;
@@ -143,7 +165,8 @@ function renderFixedMonth() {
   const paid = rows.filter(r => r.paid).reduce((s, r) => s + (r.amount || 0), 0);
   const open = rows.filter(r => !r.paid), done = rows.filter(r => r.paid);
   const missing = rows.filter(r => r.amount == null).length;
-  const isCur = viewY === now.getFullYear() && viewM === now.getMonth() + 1;
+  const [cy, cmo] = budgetMonthOf(now); const isCur = viewY === cy && viewM === cmo;
+  const [pFrom, pTo] = periodRange(viewY, viewM);
   const label = new Date(viewY, viewM - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
   const pct = total ? Math.round(paid / total * 100) : 0;
 
@@ -167,7 +190,7 @@ function renderFixedMonth() {
   $('#v-fixed').innerHTML = `${segHTML()}
     <div class="monthbar">
       <button class="iconbtn" id="prevM" aria-label="Vorige maand">‹</button>
-      <div style="text-align:center"><div class="lbl">${label}</div>${isCur ? '' : '<button class="todaybtn" id="curM">Naar deze maand</button>'}</div>
+      <div style="text-align:center"><div class="lbl">${label}</div><div class="k">${fmtDate(pFrom)} t/m ${fmtDate(pTo)}</div>${isCur ? '' : '<button class="todaybtn" id="curM">Naar deze maand</button>'}</div>
       <button class="iconbtn" id="nextM" aria-label="Volgende maand">›</button>
     </div>
     <div class="summary">
@@ -185,7 +208,7 @@ function renderFixedMonth() {
   bindSeg();
   $('#prevM').onclick = () => { viewM--; if (viewM < 1) { viewM = 12; viewY--; } render(); };
   $('#nextM').onclick = () => { viewM++; if (viewM > 12) { viewM = 1; viewY++; } render(); };
-  const cm = $('#curM'); if (cm) cm.onclick = () => { viewY = now.getFullYear(); viewM = now.getMonth() + 1; render(); };
+  const cm = $('#curM'); if (cm) cm.onclick = () => { [viewY, viewM] = budgetMonthOf(now); render(); };
   $('#addFixed').onclick = () => editFixed(null);
   $('#v-fixed').querySelectorAll('[data-check]').forEach(b => b.onclick = e => { e.stopPropagation(); quickToggle(b.dataset.check); });
   $('#v-fixed').querySelectorAll('.item').forEach(el => el.onclick = () => monthSheet(el.dataset.id));
@@ -193,9 +216,9 @@ function renderFixedMonth() {
 
 function defaultPaidDate(fc) {
   const exp = expectedDate(fc, viewY, viewM);
-  const t = today(), k = ymKey(viewY, viewM);
-  if (t.startsWith(k)) return exp && exp <= t ? exp : t;
-  return exp || `${k}-01`;
+  const t = today(), [from, to] = periodRange(viewY, viewM);
+  if (t >= from && t <= to) return exp && exp <= t ? exp : t;
+  return exp || from;
 }
 function quickToggle(id) {
   const k = ymKey(viewY, viewM);
@@ -257,7 +280,7 @@ function editFixed(id) {
     <p class="hint">Kies je bijv. de 30e, dan wordt het in februari de laatste dag van de maand.</p>
     <label class="toggle">Weekend of feestdag → volgende werkdag <input type="checkbox" id="f-shift" ${fc.shift === 'next-workday' ? 'checked' : ''}></label>
     <label class="toggle">Datum is bij benadering ("rond de…") <input type="checkbox" id="f-approx" ${fc.approx ? 'checked' : ''}></label>
-    <div class="field"><label>In welke maanden?</label><div class="months" id="f-months">
+    <div class="field"><label>In welke maanden wordt er afgeschreven?</label><div class="months" id="f-months">
       ${MONTHS.map((n, i) => `<button type="button" data-m="${i + 1}" class="${fc.months.includes(i + 1) ? 'on' : ''}">${n}</button>`).join('')}</div></div>
     <div class="field"><label>Notitie</label><textarea id="f-note">${esc(fc.note)}</textarea></div>
     <div class="actions">${isNew ? '' : '<button class="btn danger" id="f-del">Verwijderen</button>'}
@@ -449,7 +472,13 @@ function editReturn(id, fromOrder) {
 /* ============ Backup ============ */
 function renderSettings() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone || !!window.Capacitor;
+  const sd = startDay();
   $('#v-settings').innerHTML = `
+    <div class="card"><h3>Budgetmaand</h3><p>Vanaf welke dag horen afschrijvingen bij de volgende maand? Krijg je je salaris op de 24e, kies dan bijvoorbeeld de 22e: KPN op 26 november staat dan in december.</p>
+      <div class="field" style="margin:0"><label>Nieuwe maand begint</label><select id="s-start">
+        <option value="1" ${sd === 1 ? 'selected' : ''}>Gewone kalendermaand</option>
+        ${Array.from({ length: 27 }, (_, i) => i + 2).map(d => `<option value="${d}" ${sd === d ? 'selected' : ''}>Vanaf de ${d}e</option>`).join('')}
+      </select></div></div>
     <div class="card"><h3>Backup maken</h3><p>Je gegevens staan alleen op deze telefoon. Maak af en toe een backup, bijvoorbeeld naar iCloud Drive of je mail.</p>
       <button class="btn primary" style="width:100%" id="s-export">Backup exporteren</button></div>
     <div class="card"><h3>Backup terugzetten</h3><p>Kies een eerder geëxporteerd backupbestand (.json). Dit vervangt de huidige gegevens.</p>
@@ -457,6 +486,7 @@ function renderSettings() {
     ${standalone ? '' : `<div class="card"><h3>Op je beginscherm zetten</h3><p>Open deze pagina in Safari, tik op het deel-icoon (vierkant met pijl) en kies <b>Zet op beginscherm</b>. Daarna werkt de app als een gewone app, ook offline.</p></div>`}
     <div class="card"><h3>Overzicht</h3><p class="num">${state.fixed.length} vaste lasten · ${state.orders.length} bestellingen · ${state.returns.length} retouren</p>
       <button class="btn danger" style="padding:0" id="s-reset">Alles wissen en opnieuw beginnen</button></div>`;
+  $('#s-start').onchange = e => { state.settings = state.settings || {}; state.settings.startDay = Number(e.target.value); [viewY, viewM] = budgetMonthOf(new Date()); save(); toast('Opgeslagen'); };
   $('#s-export').onclick = exportData;
   $('#s-import').onclick = () => $('#s-file').click();
   $('#s-file').onchange = e => importData(e.target.files[0]);
@@ -477,16 +507,16 @@ function importData(file) {
   const fr = new FileReader();
   fr.onload = () => {
     try { const d = JSON.parse(fr.result); if (!Array.isArray(d.fixed) || !d.checks) throw 0;
-      state = { version: 1, fixed: d.fixed, checks: d.checks, orders: d.orders || [], returns: d.returns || [] }; save(); render(); toast('Backup teruggezet'); }
+      state = { version: 1, settings: d.settings || {}, fixed: d.fixed, checks: d.checks, orders: d.orders || [], returns: d.returns || [] }; save(); render(); toast('Backup teruggezet'); }
     catch { toast('Dit is geen geldig backupbestand'); }
   };
   fr.readAsText(file);
 }
 
 /* ============ Render ============ */
-const TITLES = { fixed: 'Vaste lasten', orders: 'Bestellingen', returns: 'Retouren', settings: 'Backup' };
+const TITLES = { fixed: 'Vaste lasten', orders: 'Bestellingen', returns: 'Retouren', settings: 'Instellingen' };
 function badges() {
-  const n = new Date(), y = n.getFullYear(), m = n.getMonth() + 1;
+  const [y, m] = budgetMonthOf(new Date());
   const late = monthRows(y, m).filter(r => r.late).length;
   const pay = state.orders.filter(o => o.payStatus === 'te-betalen' && o.status !== 'geannuleerd').length;
   const money = state.returns.filter(r => ['wachten', 'deels'].includes(r.refund) && r.status !== 'afgewezen').length;
@@ -501,6 +531,6 @@ function render() {
   badges();
 }
 render();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { now = new Date(); render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { const was = budgetMonthOf(now); now = new Date(); const is = budgetMonthOf(now); if (viewY === was[0] && viewM === was[1]) [viewY, viewM] = is; render(); } });
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
