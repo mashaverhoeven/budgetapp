@@ -8,7 +8,7 @@ function seed() {
   const empty = n => ({ id: uid(), name: n, creditor: '', amount: null, day: null, approx: false, shift: 'none', months: all.slice(), note: '' });
   return {
     version: 1,
-    settings: { startDay: 22 },
+    settings: { periodStart: 24, cutoff: 20 },
     fixed: [
       { id: uid(), name: 'Huur', creditor: 'Omnia', amount: 989.48, day: 1, approx: false, shift: 'next-workday', months: all.slice(),
         note: 'Valt de 1e in het weekend (of op een bankfeestdag), dan de eerstvolgende werkdag.' },
@@ -62,23 +62,26 @@ function isBankHoliday(d) {
 }
 const isWorkday = d => d.getDay() !== 0 && d.getDay() !== 6 && !isBankHoliday(d);
 
-/* Budgetmaand: begint op startdag (bv. 22) van de vorige kalendermaand */
-const startDay = () => (state.settings && state.settings.startDay) || 22;
+/* Budgetmaand (salarisperiode): loopt van periodStart (bv. 24) van de vorige maand t/m de dag ervoor.
+   Afschrijvingen vanaf cutoff (bv. 20) tellen mee voor de volgende maand. */
+const S = () => state.settings || {};
+const periodStart = () => S().periodStart || 24;
+const cutoffDay = () => (S().cutoff == null ? 20 : S().cutoff);
 const prevYM = (y, m) => m === 1 ? [y - 1, 12] : [y, m - 1];
 const nextYM = (y, m) => m === 12 ? [y + 1, 1] : [y, m + 1];
 // In welke kalendermaand valt de afschrijving van deze vaste last voor budgetmaand (y,m)?
 function debitYM(fc, y, m) {
-  const sd = startDay();
-  return sd > 1 && fc.day && fc.day >= sd ? prevYM(y, m) : [y, m];
+  const co = cutoffDay();
+  return co > 1 && fc.day && fc.day >= co ? prevYM(y, m) : [y, m];
 }
 function periodRange(y, m) {
-  const sd = startDay();
+  const sd = periodStart();
   if (sd <= 1) return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m - 1, lastDay(y, m)))];
   const [py, pm] = prevYM(y, m);
   return [iso(new Date(py, pm - 1, Math.min(sd, lastDay(py, pm)))), iso(new Date(y, m - 1, Math.min(sd - 1, lastDay(y, m))))];
 }
 function budgetMonthOf(date) {
-  const sd = startDay(), y = date.getFullYear(), m = date.getMonth() + 1;
+  const sd = periodStart(), y = date.getFullYear(), m = date.getMonth() + 1;
   return sd > 1 && date.getDate() >= sd ? nextYM(y, m) : [y, m];
 }
 function expectedDate(fc, y, m) {
@@ -472,13 +475,13 @@ function editReturn(id, fromOrder) {
 /* ============ Backup ============ */
 function renderSettings() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone || !!window.Capacitor;
-  const sd = startDay();
+  const sd = periodStart(), co = cutoffDay();
+  const days = (cur, first) => first + Array.from({ length: 27 }, (_, i) => i + 2).map(d => `<option value="${d}" ${cur === d ? 'selected' : ''}>de ${d}e</option>`).join('');
   $('#v-settings').innerHTML = `
-    <div class="card"><h3>Budgetmaand</h3><p>Vanaf welke dag horen afschrijvingen bij de volgende maand? Krijg je je salaris op de 24e, kies dan bijvoorbeeld de 22e: KPN op 26 november staat dan in december.</p>
-      <div class="field" style="margin:0"><label>Nieuwe maand begint</label><select id="s-start">
-        <option value="1" ${sd === 1 ? 'selected' : ''}>Gewone kalendermaand</option>
-        ${Array.from({ length: 27 }, (_, i) => i + 2).map(d => `<option value="${d}" ${sd === d ? 'selected' : ''}>Vanaf de ${d}e</option>`).join('')}
-      </select></div></div>
+    <div class="card"><h3>Salarisperiode</h3><p>Met salaris op de 24e loopt december van 24 november t/m 23 december.</p>
+      <div class="field"><label>Periode begint op</label><select id="s-start">${days(sd, `<option value="1" ${sd === 1 ? 'selected' : ''}>de 1e (kalendermaand)</option>`)}</select></div>
+      <p style="margin-top:4px">Afschrijvingen vanaf deze dag tellen mee voor de volgende maand, ook als ze net vóór de periode vallen (zoals Vodafone op 21 november → december).</p>
+      <div class="field" style="margin:0"><label>Telt voor volgende maand vanaf</label><select id="s-cut">${days(co, `<option value="0" ${!co ? 'selected' : ''}>Nooit</option>`)}</select></div></div>
     <div class="card"><h3>Backup maken</h3><p>Je gegevens staan alleen op deze telefoon. Maak af en toe een backup, bijvoorbeeld naar iCloud Drive of je mail.</p>
       <button class="btn primary" style="width:100%" id="s-export">Backup exporteren</button></div>
     <div class="card"><h3>Backup terugzetten</h3><p>Kies een eerder geëxporteerd backupbestand (.json). Dit vervangt de huidige gegevens.</p>
@@ -486,7 +489,9 @@ function renderSettings() {
     ${standalone ? '' : `<div class="card"><h3>Op je beginscherm zetten</h3><p>Open deze pagina in Safari, tik op het deel-icoon (vierkant met pijl) en kies <b>Zet op beginscherm</b>. Daarna werkt de app als een gewone app, ook offline.</p></div>`}
     <div class="card"><h3>Overzicht</h3><p class="num">${state.fixed.length} vaste lasten · ${state.orders.length} bestellingen · ${state.returns.length} retouren</p>
       <button class="btn danger" style="padding:0" id="s-reset">Alles wissen en opnieuw beginnen</button></div>`;
-  $('#s-start').onchange = e => { state.settings = state.settings || {}; state.settings.startDay = Number(e.target.value); [viewY, viewM] = budgetMonthOf(new Date()); save(); toast('Opgeslagen'); };
+  const setS = (k, v) => { state.settings = state.settings || {}; state.settings[k] = v; [viewY, viewM] = budgetMonthOf(new Date()); save(); toast('Opgeslagen'); };
+  $('#s-start').onchange = e => setS('periodStart', Number(e.target.value));
+  $('#s-cut').onchange = e => setS('cutoff', Number(e.target.value));
   $('#s-export').onclick = exportData;
   $('#s-import').onclick = () => $('#s-file').click();
   $('#s-file').onchange = e => importData(e.target.files[0]);
