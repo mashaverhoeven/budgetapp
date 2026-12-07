@@ -148,17 +148,18 @@ function renderFixedAll() {
   const every = list.filter(f => (f.months || []).length === 12).reduce((s, f) => s + (f.amount || 0), 0);
   const missing = list.filter(f => f.amount == null).length;
   $('#v-fixed').innerHTML = `${segHTML()}
-    <div class="summary">
-      <div class="k">Gemiddeld per maand</div><div class="big num">${eur(yearTotal / 12)}</div>
-      <div class="trio" style="grid-template-columns:1fr 1fr;margin-top:12px"><div>Per jaar<b class="num">${eur(yearTotal)}</b></div><div>Elke maand vast<b class="num">${eur(every)}</b></div></div>
-      ${missing ? `<div class="k" style="margin-top:10px;color:var(--warn)">${missing} ${missing === 1 ? 'vaste last heeft' : 'vaste lasten hebben'} nog geen bedrag</div>` : ''}
-    </div>
     <div class="section-h">${list.length} vaste lasten</div>
     ${list.length ? `<div class="list">${list.map(f => `<div class="item ${f.amount == null ? 'empty' : ''}" data-id="${f.id}">
       <div class="main"><div class="t">${esc(f.name) || 'Naamloos'}</div><div class="s">${f.creditor ? esc(f.creditor) + ' · ' : ''}${scheduleLabel(f)}</div></div>
       <div class="amt num">${f.amount == null ? '<span class="pill">invullen</span>' : eur(f.amount)}${(f.months || []).length < 12 && f.amount != null ? `<small>${eur(f.amount * f.months.length)} p/j</small>` : ''}</div></div>`).join('')}</div>`
       : '<div class="emptystate">Nog geen vaste lasten.</div>'}
-    <button class="addbtn" id="addFixed">＋ Vaste last toevoegen</button>`;
+    <div class="addrow one"><button class="addbtn2" id="addFixed">＋ Vaste last toevoegen</button></div>
+    <div class="summary" style="margin-top:18px">
+      <div class="k">Gemiddeld per maand</div><div class="big num">${eur(yearTotal / 12)}</div>
+      <div class="trio" style="grid-template-columns:1fr 1fr;margin-top:12px"><div>Per jaar<b class="num">${eur(yearTotal)}</b></div><div>Elke maand vast<b class="num">${eur(every)}</b></div></div>
+      ${missing ? `<div class="k" style="margin-top:10px;color:var(--warn)">${missing} ${missing === 1 ? 'vaste last heeft' : 'vaste lasten hebben'} nog geen bedrag</div>` : ''}
+    </div>
+`;
   bindSeg();
   $('#addFixed').onclick = () => editFixed(null);
   $('#v-fixed').querySelectorAll('.item').forEach(el => el.onclick = () => editFixed(el.dataset.id));
@@ -203,7 +204,14 @@ function renderFixedMonth() {
       <div style="text-align:center"><div class="lbl">${label}</div><div class="k">${fmtDate(pFrom)} t/m ${fmtDate(pTo)}</div>${isCur ? '' : '<button class="todaybtn" id="curM">Naar deze maand</button>'}</div>
       <button class="iconbtn" id="nextM" aria-label="Volgende maand">›</button>
     </div>
-    <div class="summary">
+    ${(() => { const oOpen = once.filter(o => !o.paid), oDone = once.filter(o => o.paid);
+      const openHTML = oOpen.map(onceItem).join('') + open.map(item).join('');
+      const doneHTML = oDone.map(onceItem).join('') + done.map(item).join('');
+      return (openHTML ? `<div class="section-h">Nog te betalen</div><div class="list">${openHTML}</div>` : '')
+        + (!rows.length && !once.length ? '<div class="emptystate">Geen uitgaven in deze maand.</div>' : '')
+        + `<div class="addrow"><button class="addbtn2" id="addOnce">＋ Eenmalige uitgave</button><button class="addbtn2" id="addFixed">＋ Vaste last</button></div>`
+        + (doneHTML ? `<div class="section-h">Betaald</div><div class="list">${doneHTML}</div>` : ''); })()}
+    <div class="summary" style="margin-top:18px">
       <div class="row"><div><div class="k">Totaal uitgaven deze maand</div><div class="big num">${eur(all)}</div></div>
       <div style="text-align:right"><div class="k">${done.length + once.filter(o => o.paid).length} van ${rows.length + once.length} betaald</div><div class="num" style="font-weight:600">${pct}%</div></div></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
@@ -211,13 +219,7 @@ function renderFixedMonth() {
       <div class="trio" style="grid-template-columns:1fr 1fr;margin-top:8px"><div>Betaald<b class="num">${eur(allPaid)}</b></div><div>Nog te betalen<b class="num">${eur(all - allPaid)}</b></div></div>
       ${missing ? `<div class="k" style="margin-top:10px;color:var(--warn)">${missing} ${missing === 1 ? 'regel heeft' : 'regels hebben'} nog geen bedrag en ${missing === 1 ? 'telt' : 'tellen'} niet mee</div>` : ''}
     </div>
-    ${(() => { const oOpen = once.filter(o => !o.paid), oDone = once.filter(o => o.paid);
-      const openHTML = oOpen.map(onceItem).join('') + open.map(item).join('');
-      const doneHTML = oDone.map(onceItem).join('') + done.map(item).join('');
-      return (openHTML ? `<div class="section-h">Nog te betalen</div><div class="list">${openHTML}</div>` : '')
-        + (doneHTML ? `<div class="section-h">Betaald</div><div class="list">${doneHTML}</div>` : '')
-        + (!rows.length && !once.length ? '<div class="emptystate">Geen uitgaven in deze maand.</div>' : ''); })()}
-    <div class="two" style="gap:10px"><button class="addbtn" id="addOnce">＋ Eenmalig</button><button class="addbtn" id="addFixed">＋ Vaste last</button></div>`;
+`;
 
   bindSeg();
   $('#addOnce').onclick = () => editOnce(null);
@@ -566,11 +568,11 @@ function backupLabel() {
   return { text: `Laatste backup: ${when}`, warn: days >= 30, days };
 }
 async function exportData() {
-  const name = `budget-backup-${today()}.json`;
+  const name = `maandlasten-backup-${today()}.json`;
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
   try {
     const file = new File([blob], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Budget backup' }); markBackup(); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Maandlasten backup' }); markBackup(); return; }
   } catch (e) { if (e.name === 'AbortError') { toast('Backup geannuleerd'); return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   markBackup();

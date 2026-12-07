@@ -1,6 +1,6 @@
 {
-  "name": "Budget",
-  "short_name": "Budget",
+  "name": "Maandlasten",
+  "short_name": "Maandlasten",
   "lang": "nl",
   "start_url": "./",
   "scope": "./",

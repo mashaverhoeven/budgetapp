@@ -7,11 +7,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Budget">
+<meta name="apple-mobile-web-app-title" content="Maandlasten">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<title>Budget</title>
+<title>Maandlasten</title>
 <style>
 :root{
   --bg:#F4F1EA; --card:#FFFFFF; --ink:#1D2321; --muted:#6B716D; --line:#E4DFD4;
@@ -91,7 +91,11 @@ main{padding:6px 14px 20px}
   white-space:nowrap;cursor:pointer}
 .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 
-.two .addbtn{margin-top:12px}
+.addrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
+.addrow.one{grid-template-columns:1fr}
+.addbtn2{padding:13px 8px;border-radius:14px;border:2px solid var(--accent);background:var(--card);color:var(--accent);
+  font-weight:650;font-size:15px;cursor:pointer}
+.addbtn2:active{background:var(--accent-soft)}
 .addbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:12px;padding:14px;
   border-radius:var(--r);border:1.5px dashed var(--line);background:transparent;color:var(--accent);font-weight:600;cursor:pointer}
 .emptystate{text-align:center;color:var(--muted);padding:34px 20px;font-size:15px}
