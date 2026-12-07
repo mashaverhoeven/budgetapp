@@ -534,14 +534,15 @@ function renderSettings() {
   const sd = periodStart(), co = cutoffDay();
   const days = (cur, first) => first + Array.from({ length: 27 }, (_, i) => i + 2).map(d => `<option value="${d}" ${cur === d ? 'selected' : ''}>de ${d}e</option>`).join('');
   $('#v-settings').innerHTML = `
+    <div class="card"><h3>Backup maken</h3><p>Je gegevens staan alleen op deze telefoon. Maak af en toe een backup, bijvoorbeeld naar iCloud Drive of je mail.</p>
+      ${(() => { const b = backupLabel(); return `<div class="backupstatus ${b.warn ? 'warn' : 'ok'}">${b.warn ? '⚠︎' : '✓'} ${b.text}${b.warn && b.days >= 30 ? '<br><small>Dat is meer dan een maand geleden. Maak een nieuwe backup.</small>' : ''}</div>`; })()}
+      <button class="btn primary" style="width:100%" id="s-export">Backup exporteren</button></div>
+    <div class="card"><h3>Backup terugzetten</h3><p>Kies een eerder geëxporteerd backupbestand (.json). Dit vervangt de huidige gegevens.</p>
+      <button class="btn ghost" style="width:100%" id="s-import">Backup kiezen…</button><input type="file" id="s-file" accept="application/json,.json" hidden></div>
     <div class="card"><h3>Salarisperiode</h3><p>Met salaris op de 24e loopt december van 24 november t/m 23 december.</p>
       <div class="field"><label>Periode begint op</label><select id="s-start">${days(sd, `<option value="1" ${sd === 1 ? 'selected' : ''}>de 1e (kalendermaand)</option>`)}</select></div>
       <p style="margin-top:4px">Afschrijvingen vanaf deze dag tellen mee voor de volgende maand, ook als ze net vóór de periode vallen (zoals Vodafone op 21 november → december).</p>
       <div class="field" style="margin:0"><label>Telt voor volgende maand vanaf</label><select id="s-cut">${days(co, `<option value="0" ${!co ? 'selected' : ''}>Nooit</option>`)}</select></div></div>
-    <div class="card"><h3>Backup maken</h3><p>Je gegevens staan alleen op deze telefoon. Maak af en toe een backup, bijvoorbeeld naar iCloud Drive of je mail.</p>
-      <button class="btn primary" style="width:100%" id="s-export">Backup exporteren</button></div>
-    <div class="card"><h3>Backup terugzetten</h3><p>Kies een eerder geëxporteerd backupbestand (.json). Dit vervangt de huidige gegevens.</p>
-      <button class="btn ghost" style="width:100%" id="s-import">Backup kiezen…</button><input type="file" id="s-file" accept="application/json,.json" hidden></div>
     ${standalone ? '' : `<div class="card"><h3>Op je beginscherm zetten</h3><p>Open deze pagina in Safari, tik op het deel-icoon (vierkant met pijl) en kies <b>Zet op beginscherm</b>. Daarna werkt de app als een gewone app, ook offline.</p></div>`}
     <div class="card"><h3>Overzicht</h3><p class="num">${state.fixed.length} vaste lasten · ${state.oneoffs.length} eenmalige uitgaven · ${state.orders.length} bestellingen · ${state.returns.length} retouren</p>
       <button class="btn danger" style="padding:0" id="s-reset">Alles wissen en opnieuw beginnen</button></div>`;
@@ -554,14 +555,25 @@ function renderSettings() {
   const rs = $('#s-reset');
   rs.onclick = () => { if (rs.dataset.sure) { state = seed(); save(); render(); toast('Gewist'); } else { rs.dataset.sure = 1; rs.textContent = 'Tik nogmaals om alles te wissen'; } };
 }
+const LB_KEY = 'budget-last-backup';
+const lastBackup = () => { try { return localStorage.getItem(LB_KEY); } catch { return null; } };
+function markBackup() { try { localStorage.setItem(LB_KEY, new Date().toISOString()); } catch {} toast('Backup gemaakt'); if (tab === 'settings') render(); }
+function backupLabel() {
+  const lb = lastBackup();
+  if (!lb) return { text: 'Nog geen backup gemaakt', warn: true };
+  const d = new Date(lb), days = Math.floor((Date.now() - d) / 864e5);
+  const when = d.toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' om ' + d.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+  return { text: `Laatste backup: ${when}`, warn: days >= 30, days };
+}
 async function exportData() {
   const name = `budget-backup-${today()}.json`;
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
   try {
     const file = new File([blob], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Budget backup' }); return; }
-  } catch (e) { if (e.name === 'AbortError') return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Budget backup' }); markBackup(); return; }
+  } catch (e) { if (e.name === 'AbortError') { toast('Backup geannuleerd'); return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  markBackup();
 }
 function importData(file) {
   if (!file) return;
