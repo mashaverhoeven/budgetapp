@@ -25,7 +25,7 @@ function seed() {
 }
 let state;
 try { state = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { state = seed(); }
-state.oneoffs = state.oneoffs || [];
+state.oneoffs = (state.oneoffs || []).map(o => (o.remark == null && o.note ? { ...o, remark: o.note } : o));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast('Opslaan mislukt'); } };
 save();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -181,18 +181,14 @@ function renderFixedMonth() {
   const pct = all ? Math.round(allPaid / all * 100) : 0;
   const onceItem = o => `<div class="item ${o.paid ? 'paid' : ''}" data-once="${o.id}">
       <button class="check ${o.paid ? 'on' : ''}" data-oncecheck="${o.id}" aria-label="Betaald">${CHECK_SVG}</button>
-      <div class="main"><div class="t">${esc(o.name) || 'Naamloos'}</div><div class="s"><span class="pill blue">Eenmalig</span>${o.date ? fmtDate(o.date) : ''}${o.paid ? ' · betaald' : ''}</div></div>
+      <div class="main"><div class="t">${esc(o.name) || 'Naamloos'}</div><div class="s">${o.remark ? esc(o.remark) + ' · ' : ''}Eenmalige uitgave</div></div>
       <div class="amt num">${eur(o.amount)}</div></div>`;
 
   const item = r => {
     const fc = r.fc;
     let sub = [];
     if (fc.creditor) sub.push(esc(fc.creditor));
-    if (r.paid) sub.push(`afgeschreven ${fmtDate(r.c.date)}`);
-    else if (r.exp) {
-      const d = parseISO(r.exp);
-      sub.push(`${fc.approx ? 'rond ' : ''}${DAYS[d.getDay()]} ${fmtDate(r.exp)}`);
-    } else sub.push('geen vaste datum');
+    sub.push('Maandelijks');
     const lateP = r.late ? '<span class="pill orange">datum voorbij</span>' : '';
     const amt = r.amount == null ? '<span class="pill">invullen</span>' : eur(r.amount);
     return `<div class="item ${r.paid ? 'paid' : ''} ${r.amount == null ? 'empty' : ''}" data-id="${fc.id}">
@@ -215,10 +211,12 @@ function renderFixedMonth() {
       <div class="trio" style="grid-template-columns:1fr 1fr;margin-top:8px"><div>Betaald<b class="num">${eur(allPaid)}</b></div><div>Nog te betalen<b class="num">${eur(all - allPaid)}</b></div></div>
       ${missing ? `<div class="k" style="margin-top:10px;color:var(--warn)">${missing} ${missing === 1 ? 'regel heeft' : 'regels hebben'} nog geen bedrag en ${missing === 1 ? 'telt' : 'tellen'} niet mee</div>` : ''}
     </div>
-    ${open.length ? `<div class="section-h">Nog af te schrijven</div><div class="list">${open.map(item).join('')}</div>` : ''}
-    ${done.length ? `<div class="section-h">Afgeschreven</div><div class="list">${done.map(item).join('')}</div>` : ''}
-    ${!rows.length ? '<div class="emptystate">Geen vaste lasten in deze maand.</div>' : ''}
-    ${once.length ? `<div class="section-h">Eenmalige uitgaven<span class="num">${eur(onceTotal)}</span></div><div class="list">${once.map(onceItem).join('')}</div>` : ''}
+    ${(() => { const oOpen = once.filter(o => !o.paid), oDone = once.filter(o => o.paid);
+      const openHTML = oOpen.map(onceItem).join('') + open.map(item).join('');
+      const doneHTML = oDone.map(onceItem).join('') + done.map(item).join('');
+      return (openHTML ? `<div class="section-h">Nog te betalen</div><div class="list">${openHTML}</div>` : '')
+        + (doneHTML ? `<div class="section-h">Betaald</div><div class="list">${doneHTML}</div>` : '')
+        + (!rows.length && !once.length ? '<div class="emptystate">Geen uitgaven in deze maand.</div>' : ''); })()}
     <div class="two" style="gap:10px"><button class="addbtn" id="addOnce">＋ Eenmalig</button><button class="addbtn" id="addFixed">＋ Vaste last</button></div>`;
 
   bindSeg();
@@ -289,7 +287,7 @@ function editOnce(id) {
   const [py, pm] = [viewY, viewM];
   const [from, to] = periodRange(py, pm);
   const t = today();
-  const o = isNew ? { id: uid(), name: '', amount: null, date: t >= from && t <= to ? t : from, month: ymKey(py, pm), paid: true, note: '' }
+  const o = isNew ? { id: uid(), name: '', amount: null, date: t >= from && t <= to ? t : from, month: ymKey(py, pm), paid: true, remark: '' }
     : { ...state.oneoffs.find(x => x.id === id) };
   const monthOpts = () => {
     const [oy, om] = o.month.split('-').map(Number); let opts = [];
@@ -300,12 +298,12 @@ function editOnce(id) {
   openSheet(`
     <h2>${isNew ? 'Eenmalige uitgave' : 'Eenmalige uitgave bewerken'}</h2>
     <p class="hint">Bijvoorbeeld een verjaardagscadeau of etentje. Telt alleen mee in de gekozen maand.</p>
-    <div class="field"><label>Omschrijving</label><input id="e-name" value="${esc(o.name)}" placeholder="bijv. Cadeau verjaardag Lisa"></div>
+    <div class="field"><label>Omschrijving</label><input id="e-name" value="${esc(o.name)}" placeholder="bijv. Cadeau verjaardag"></div>
+    <div class="field"><label>Opmerking</label><input id="e-remark" value="${esc(o.remark)}" placeholder="bijv. Lisa"></div>
     <div class="two"><div class="field"><label>Bedrag (€)</label><input inputmode="decimal" id="e-amt" value="${amtStr(o.amount)}" placeholder="0,00"></div>
       <div class="field"><label>Datum</label><input type="date" id="e-date" value="${o.date}"></div></div>
     <div class="field"><label>Telt mee voor maand</label><select id="e-month">${monthOpts()}</select></div>
     <label class="toggle">Al betaald <input type="checkbox" id="e-paid" ${o.paid ? 'checked' : ''}></label>
-    <div class="field"><label>Notitie</label><textarea id="e-note">${esc(o.note)}</textarea></div>
     <div class="actions">${isNew ? '' : '<button class="btn danger" id="e-del">Verwijderen</button>'}
       <button class="btn ghost" id="e-cancel">Annuleren</button><button class="btn primary" id="e-save">Opslaan</button></div>`,
     root => {
@@ -316,7 +314,7 @@ function editOnce(id) {
       root.querySelector('#e-save').onclick = () => {
         o.name = root.querySelector('#e-name').value.trim(); if (!o.name) { toast('Vul een omschrijving in'); return; }
         o.amount = parseAmt(root.querySelector('#e-amt').value); if (o.amount == null) { toast('Vul een bedrag in'); return; }
-        o.date = dateEl.value; o.month = monthEl.value; o.paid = root.querySelector('#e-paid').checked; o.note = root.querySelector('#e-note').value.trim();
+        o.date = dateEl.value; o.month = monthEl.value; o.paid = root.querySelector('#e-paid').checked; o.remark = root.querySelector('#e-remark').value.trim();
         if (isNew) state.oneoffs.push(o); else state.oneoffs[state.oneoffs.findIndex(x => x.id === o.id)] = o;
         save(); closeSheet(); render(); toast('Opgeslagen');
       };
