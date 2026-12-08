@@ -38,7 +38,7 @@ main{padding:6px 14px 20px}
 
 /* month switcher */
 .monthbar{display:flex;align-items:center;justify-content:space-between;margin:6px 0 12px}
-.monthbar .lbl{font-weight:650;font-size:18px;text-transform:capitalize}
+.monthbar .lbl{font-weight:700;font-size:18px;letter-spacing:.06em}
 .iconbtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);
   display:grid;place-items:center;font-size:18px;cursor:pointer}
 .todaybtn{border:none;background:none;color:var(--accent);font-weight:600;font-size:14px;padding:4px 8px;cursor:pointer}
@@ -93,6 +93,18 @@ main{padding:6px 14px 20px}
 
 .addrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
 .addrow.one{grid-template-columns:1fr}
+.addrow.three{grid-template-columns:1fr 1fr 1fr;gap:8px}
+.addrow.three .addbtn2{font-size:14px;padding:12px 4px}
+.section-h.big{font-size:18px;color:var(--accent);text-transform:none;letter-spacing:0;font-weight:750;margin-top:20px}
+.opentotal{display:flex;justify-content:space-between;align-items:baseline;padding:12px 16px 2px;font-size:15px;color:var(--muted)}
+.opentotal b{color:var(--ink);font-size:17px}
+.grip{flex:none;width:28px;height:36px;margin-right:-6px;display:grid;place-items:center;touch-action:none;cursor:grab;color:var(--muted)}
+.grip,.item{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body.nosel{-webkit-user-select:none;user-select:none}
+.grip svg{width:20px;height:20px;fill:currentColor;stroke:none}
+.list.sorting .item{transition:transform .15s}
+.item.dragging{transition:none!important;position:relative;z-index:5;background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.18);border-radius:12px}
+.list.sorting{overflow:visible}
 .addbtn2{padding:13px 8px;border-radius:14px;border:2px solid var(--accent);background:var(--card);color:var(--accent);
   font-weight:650;font-size:15px;cursor:pointer}
 .addbtn2:active{background:var(--accent-soft)}

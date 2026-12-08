@@ -122,9 +122,12 @@ function monthRows(y, m) {
   }).sort((a, b) => (a.exp || '9999') .localeCompare(b.exp || '9999') || a.fc.name.localeCompare(b.fc.name));
 }
 
+const isYearly = fc => (fc.months || []).length === 1;
+const freqLabel = fc => isYearly(fc) ? 'Jaarlijks' : 'Maandelijks';
 function monthsLabel(ms) {
   const m = (ms || []).slice().sort((a, b) => a - b);
   if (m.length === 12) return 'elke maand';
+  if (m.length === 1) return `jaarlijks in ${MONTHS[m[0] - 1]}`;
   if (!m.length) return 'geen maanden gekozen';
   const contiguous = m.every((v, i) => i === 0 || v === m[i - 1] + 1);
   if (contiguous && m.length > 2) return `${MONTHS[m[0] - 1]} t/m ${MONTHS[m[m.length - 1] - 1]}`;
@@ -153,7 +156,7 @@ function renderFixedAll() {
       <div class="main"><div class="t">${esc(f.name) || 'Naamloos'}</div><div class="s">${f.creditor ? esc(f.creditor) + ' · ' : ''}${scheduleLabel(f)}</div></div>
       <div class="amt num">${f.amount == null ? '<span class="pill">invullen</span>' : eur(f.amount)}${(f.months || []).length < 12 && f.amount != null ? `<small>${eur(f.amount * f.months.length)} p/j</small>` : ''}</div></div>`).join('')}</div>`
       : '<div class="emptystate">Nog geen vaste lasten.</div>'}
-    <div class="addrow one"><button class="addbtn2" id="addFixed">＋ Vaste last toevoegen</button></div>
+    <div class="addrow"><button class="addbtn2" id="addFixed">＋ Maandelijks</button><button class="addbtn2" id="addYearly">＋ Jaarlijks</button></div>
     <div class="summary" style="margin-top:18px">
       <div class="k">Gemiddeld per maand</div><div class="big num">${eur(yearTotal / 12)}</div>
       <div class="trio" style="grid-template-columns:1fr 1fr;margin-top:12px"><div>Per jaar<b class="num">${eur(yearTotal)}</b></div><div>Elke maand vast<b class="num">${eur(every)}</b></div></div>
@@ -161,7 +164,8 @@ function renderFixedAll() {
     </div>
 `;
   bindSeg();
-  $('#addFixed').onclick = () => editFixed(null);
+  $('#addFixed').onclick = () => editFixed(null, 'monthly');
+  $('#addYearly').onclick = () => editFixed(null, 'yearly');
   $('#v-fixed').querySelectorAll('.item').forEach(el => el.onclick = () => editFixed(el.dataset.id));
 }
 
@@ -173,29 +177,30 @@ function renderFixedMonth() {
   const missing = rows.filter(r => r.amount == null).length;
   const [cy, cmo] = budgetMonthOf(now); const isCur = viewY === cy && viewM === cmo;
   const [pFrom, pTo] = periodRange(viewY, viewM);
-  const label = new Date(viewY, viewM - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
+  const isPast = ymKey(viewY, viewM) < ymKey(cy, cmo);
+  const label = new Date(viewY, viewM - 1, 1).toLocaleDateString('nl-NL', { month: 'long' }).toUpperCase() + (isPast ? ' ' + viewY : '');
   const k = ymKey(viewY, viewM);
   const once = state.oneoffs.filter(o => o.month === k).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const onceTotal = once.reduce((s, o) => s + (o.amount || 0), 0);
   const oncePaid = once.filter(o => o.paid).reduce((s, o) => s + (o.amount || 0), 0);
   const all = total + onceTotal, allPaid = paid + oncePaid;
   const pct = all ? Math.round(allPaid / all * 100) : 0;
-  const onceItem = o => `<div class="item ${o.paid ? 'paid' : ''}" data-once="${o.id}">
+  const onceItem = o => `<div class="item ${o.paid ? 'paid' : ''}" data-once="${o.id}" data-key="o:${o.id}">
       <button class="check ${o.paid ? 'on' : ''}" data-oncecheck="${o.id}" aria-label="Betaald">${CHECK_SVG}</button>
       <div class="main"><div class="t">${esc(o.name) || 'Naamloos'}</div><div class="s">${o.remark ? esc(o.remark) + ' · ' : ''}Eenmalige uitgave</div></div>
-      <div class="amt num">${eur(o.amount)}</div></div>`;
+      <div class="amt num">${eur(o.amount)}</div><div class="grip" aria-label="Verslepen"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></div></div>`;
 
   const item = r => {
     const fc = r.fc;
     let sub = [];
     if (fc.creditor) sub.push(esc(fc.creditor));
-    sub.push('Maandelijks');
+    sub.push(freqLabel(fc));
     const lateP = r.late ? '<span class="pill orange">datum voorbij</span>' : '';
     const amt = r.amount == null ? '<span class="pill">invullen</span>' : eur(r.amount);
-    return `<div class="item ${r.paid ? 'paid' : ''} ${r.amount == null ? 'empty' : ''}" data-id="${fc.id}">
+    return `<div class="item ${r.paid ? 'paid' : ''} ${r.amount == null ? 'empty' : ''}" data-id="${fc.id}" data-key="f:${fc.id}">
       <button class="check ${r.paid ? 'on' : ''} ${r.late ? 'late' : ''}" data-check="${fc.id}" aria-label="Afvinken">${CHECK_SVG}</button>
       <div class="main"><div class="t">${esc(fc.name) || 'Naamloos'}</div><div class="s">${lateP}${sub.join(' · ')}</div></div>
-      <div class="amt num">${amt}</div></div>`;
+      <div class="amt num">${amt}</div><div class="grip" aria-label="Verslepen"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></div></div>`;
   };
 
   $('#v-fixed').innerHTML = `${segHTML()}
@@ -204,13 +209,19 @@ function renderFixedMonth() {
       <div style="text-align:center"><div class="lbl">${label}</div><div class="k">${fmtDate(pFrom)} t/m ${fmtDate(pTo)}</div>${isCur ? '' : '<button class="todaybtn" id="curM">Naar deze maand</button>'}</div>
       <button class="iconbtn" id="nextM" aria-label="Volgende maand">›</button>
     </div>
-    ${(() => { const oOpen = once.filter(o => !o.paid), oDone = once.filter(o => o.paid);
-      const openHTML = oOpen.map(onceItem).join('') + open.map(item).join('');
-      const doneHTML = oDone.map(onceItem).join('') + done.map(item).join('');
-      return (openHTML ? `<div class="section-h">Nog te betalen</div><div class="list">${openHTML}</div>` : '')
+    ${(() => {
+      // Volgorde: eigen volgorde (sort) als die er is, anders eenmalig bovenaan en vaste lasten op datum
+      const entries = paidFlag => [
+        ...once.filter(o => !!o.paid === paidFlag).map((o, i) => ({ s: o.sort != null ? o.sort : -1000 + i, html: onceItem(o), amt: o.amount || 0 })),
+        ...rows.filter(r => r.paid === paidFlag).map((r, i) => ({ s: r.fc.sort != null ? r.fc.sort : 1000 + i, html: item(r), amt: r.amount || 0 })),
+      ].sort((a, b) => a.s - b.s);
+      const op = entries(false), dn = entries(true);
+      const openSum = op.reduce((s, e) => s + e.amt, 0);
+      return (op.length ? `<div class="section-h big">Nog te betalen</div><div class="list" data-sortable="open">${op.map(e => e.html).join('')}</div>
+          <div class="opentotal"><span>Totaal nog te betalen</span><b class="num">${eur(openSum)}</b></div>` : '')
         + (!rows.length && !once.length ? '<div class="emptystate">Geen uitgaven in deze maand.</div>' : '')
-        + `<div class="addrow"><button class="addbtn2" id="addOnce">＋ Eenmalige uitgave</button><button class="addbtn2" id="addFixed">＋ Vaste last</button></div>`
-        + (doneHTML ? `<div class="section-h">Betaald</div><div class="list">${doneHTML}</div>` : ''); })()}
+        + `<div class="addrow three"><button class="addbtn2" id="addOnce">＋ Eenmalig</button><button class="addbtn2" id="addFixed">＋ Maandelijks</button><button class="addbtn2" id="addYearly">＋ Jaarlijks</button></div>`
+        + (dn.length ? `<div class="section-h big">Betaald</div><div class="list" data-sortable="done">${dn.map(e => e.html).join('')}</div>` : ''); })()}
     <div class="summary" style="margin-top:18px">
       <div class="row"><div><div class="k">Totaal uitgaven deze maand</div><div class="big num">${eur(all)}</div></div>
       <div style="text-align:right"><div class="k">${done.length + once.filter(o => o.paid).length} van ${rows.length + once.length} betaald</div><div class="num" style="font-weight:600">${pct}%</div></div></div>
@@ -229,9 +240,64 @@ function renderFixedMonth() {
   $('#prevM').onclick = () => { viewM--; if (viewM < 1) { viewM = 12; viewY--; } render(); };
   $('#nextM').onclick = () => { viewM++; if (viewM > 12) { viewM = 1; viewY++; } render(); };
   const cm = $('#curM'); if (cm) cm.onclick = () => { [viewY, viewM] = budgetMonthOf(now); render(); };
-  $('#addFixed').onclick = () => editFixed(null);
+  $('#addFixed').onclick = () => editFixed(null, 'monthly');
+  $('#addYearly').onclick = () => editFixed(null, 'yearly');
+  $('#v-fixed').querySelectorAll('[data-sortable]').forEach(l => makeSortable(l, keys => {
+    keys.forEach((key, i) => { const [t, id] = key.split(':'); const obj = t === 'o' ? state.oneoffs.find(x => x.id === id) : state.fixed.find(x => x.id === id); if (obj) obj.sort = i; });
+    save(); render();
+  }));
   $('#v-fixed').querySelectorAll('[data-check]').forEach(b => b.onclick = e => { e.stopPropagation(); quickToggle(b.dataset.check); });
   $('#v-fixed').querySelectorAll('.item[data-id]').forEach(el => el.onclick = () => monthSheet(el.dataset.id));
+}
+
+/* Slepen om de volgorde te bepalen (via het greepje rechts) */
+function makeSortable(listEl, onDone) {
+  listEl.querySelectorAll('.grip').forEach(g => {
+    g.addEventListener('click', e => e.stopPropagation());
+    g.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+    g.addEventListener('mousedown', e => e.preventDefault());
+    g.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const item = g.closest('.item');
+      const items = [...listEl.querySelectorAll(':scope > .item')];
+      const from = items.indexOf(item);
+      const tops = items.map(el => el.getBoundingClientRect().top + window.scrollY);
+      const hs = items.map(el => el.offsetHeight);
+      const h = hs[from];
+      const startY = e.clientY + window.scrollY;
+      let lastY = e.clientY, to = from, raf = 0, running = true;
+      try { g.setPointerCapture(e.pointerId); } catch {}
+      item.classList.add('dragging'); listEl.classList.add('sorting'); document.body.classList.add('nosel');
+      const update = () => {
+        const dy = lastY + window.scrollY - startY;
+        item.style.transform = `translateY(${dy}px)`;
+        const center = tops[from] + h / 2 + dy;
+        to = 0; items.forEach((el, i) => { if (i !== from && center > tops[i] + hs[i] / 2) to++; });
+        items.forEach((el, i) => {
+          if (i === from) return;
+          let sh = 0; if (from < to && i > from && i <= to) sh = -h; if (from > to && i >= to && i < from) sh = h;
+          el.style.transform = sh ? `translateY(${sh}px)` : '';
+        });
+      };
+      const tick = () => {
+        if (!running) return;
+        const edge = 80, bottomBar = 90;
+        if (lastY < edge) window.scrollBy(0, -10); else if (lastY > window.innerHeight - bottomBar - edge / 2) window.scrollBy(0, 10);
+        update(); raf = requestAnimationFrame(tick);
+      };
+      const move = ev => { lastY = ev.clientY; };
+      const end = () => {
+        running = false; cancelAnimationFrame(raf);
+        g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', end); g.removeEventListener('pointercancel', end);
+        items.forEach(el => el.style.transform = ''); item.classList.remove('dragging'); listEl.classList.remove('sorting'); document.body.classList.remove('nosel');
+        const keys = items.map(el => el.dataset.key);
+        const [k] = keys.splice(from, 1); keys.splice(to, 0, k);
+        if (to !== from) onDone(keys);
+      };
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+      raf = requestAnimationFrame(tick);
+    });
+  });
 }
 
 function defaultPaidDate(fc) {
@@ -303,7 +369,8 @@ function editOnce(id) {
     <div class="field"><label>Omschrijving</label><input id="e-name" value="${esc(o.name)}" placeholder="bijv. Cadeau verjaardag"></div>
     <div class="field"><label>Opmerking</label><input id="e-remark" value="${esc(o.remark)}" placeholder="bijv. Lisa"></div>
     <div class="two"><div class="field"><label>Bedrag (€)</label><input inputmode="decimal" id="e-amt" value="${amtStr(o.amount)}" placeholder="0,00"></div>
-      <div class="field"><label>Datum</label><input type="date" id="e-date" value="${o.date}"></div></div>
+      <div class="field" id="e-date-w" ${o.date ? '' : 'style="display:none"'}><label>Datum</label><input type="date" id="e-date" value="${o.date || ''}"></div></div>
+    <label class="toggle">Datum onbekend <input type="checkbox" id="e-nodate" ${o.date ? '' : 'checked'}></label>
     <div class="field"><label>Telt mee voor maand</label><select id="e-month">${monthOpts()}</select></div>
     <label class="toggle">Al betaald <input type="checkbox" id="e-paid" ${o.paid ? 'checked' : ''}></label>
     <div class="actions">${isNew ? '' : '<button class="btn danger" id="e-del">Verwijderen</button>'}
@@ -312,11 +379,13 @@ function editOnce(id) {
       const dateEl = root.querySelector('#e-date'), monthEl = root.querySelector('#e-month');
       dateEl.onchange = () => { if (!dateEl.value) return; const [y, m] = budgetMonthOf(parseISO(dateEl.value)); o.month = ymKey(y, m); monthEl.innerHTML = monthOpts();
         root.querySelector('#e-paid').checked = dateEl.value <= today(); };
+      const nodate = root.querySelector('#e-nodate');
+      nodate.onchange = () => { root.querySelector('#e-date-w').style.display = nodate.checked ? 'none' : ''; if (!nodate.checked && !dateEl.value) dateEl.value = today(); };
       root.querySelector('#e-cancel').onclick = closeSheet;
       root.querySelector('#e-save').onclick = () => {
         o.name = root.querySelector('#e-name').value.trim(); if (!o.name) { toast('Vul een omschrijving in'); return; }
         o.amount = parseAmt(root.querySelector('#e-amt').value); if (o.amount == null) { toast('Vul een bedrag in'); return; }
-        o.date = dateEl.value; o.month = monthEl.value; o.paid = root.querySelector('#e-paid').checked; o.remark = root.querySelector('#e-remark').value.trim();
+        o.date = nodate.checked ? '' : dateEl.value; o.month = monthEl.value; o.paid = root.querySelector('#e-paid').checked; o.remark = root.querySelector('#e-remark').value.trim();
         if (isNew) state.oneoffs.push(o); else state.oneoffs[state.oneoffs.findIndex(x => x.id === o.id)] = o;
         save(); closeSheet(); render(); toast('Opgeslagen');
       };
@@ -325,12 +394,14 @@ function editOnce(id) {
     });
 }
 
-function editFixed(id) {
+function editFixed(id, freq) {
   const isNew = !id;
-  const fc = isNew ? { id: uid(), name: '', creditor: '', amount: null, day: null, approx: false, shift: 'none', months: [1,2,3,4,5,6,7,8,9,10,11,12], note: '' }
+  const fc = isNew ? { id: uid(), name: '', creditor: '', amount: null, day: null, approx: false, shift: 'none', months: freq === 'yearly' ? [viewM] : [1,2,3,4,5,6,7,8,9,10,11,12], note: '' }
     : JSON.parse(JSON.stringify(state.fixed.find(f => f.id === id)));
+  let yearly = isNew ? freq === 'yearly' : isYearly(fc);
   openSheet(`
-    <h2>${isNew ? 'Nieuwe vaste last' : 'Vaste last bewerken'}</h2>
+    <h2 id="f-title">${isNew ? (yearly ? 'Nieuwe jaarlijkse uitgave' : 'Nieuwe maandelijkse last') : 'Vaste last bewerken'}</h2>
+    <div class="seg" id="f-freq"><button type="button" data-f="monthly" class="${yearly ? '' : 'on'}">Maandelijks</button><button type="button" data-f="yearly" class="${yearly ? 'on' : ''}">Jaarlijks</button></div>
     <div class="field"><label>Omschrijving</label><input id="f-name" value="${esc(fc.name)}" placeholder="bijv. Zorgverzekering"></div>
     <div class="field"><label>Afschrijver / bedrijf</label><input id="f-cred" value="${esc(fc.creditor)}" placeholder="bijv. Zilveren Kruis"></div>
     <div class="two">
@@ -341,13 +412,22 @@ function editFixed(id) {
     <p class="hint">Kies je bijv. de 30e, dan wordt het in februari de laatste dag van de maand.</p>
     <label class="toggle">Weekend of feestdag → volgende werkdag <input type="checkbox" id="f-shift" ${fc.shift === 'next-workday' ? 'checked' : ''}></label>
     <label class="toggle">Datum is bij benadering ("rond de…") <input type="checkbox" id="f-approx" ${fc.approx ? 'checked' : ''}></label>
-    <div class="field"><label>In welke maanden wordt er afgeschreven?</label><div class="months" id="f-months">
+    <div class="field" id="f-year-w" ${yearly ? '' : 'style="display:none"'}><label>In welke maand wordt er afgeschreven?</label><select id="f-year">
+      ${MONTHS.map((n, i) => `<option value="${i + 1}" ${(fc.months[0] || viewM) === i + 1 ? 'selected' : ''}>${new Date(2000, i, 1).toLocaleDateString('nl-NL', { month: 'long' })}</option>`).join('')}</select></div>
+    <div class="field" id="f-months-w" ${yearly ? 'style="display:none"' : ''}><label>In welke maanden wordt er afgeschreven?</label><div class="months" id="f-months">
       ${MONTHS.map((n, i) => `<button type="button" data-m="${i + 1}" class="${fc.months.includes(i + 1) ? 'on' : ''}">${n}</button>`).join('')}</div></div>
     <div class="field"><label>Notitie</label><textarea id="f-note">${esc(fc.note)}</textarea></div>
     <div class="actions">${isNew ? '' : '<button class="btn danger" id="f-del">Verwijderen</button>'}
       <button class="btn ghost" id="f-cancel">Annuleren</button><button class="btn primary" id="f-save">Opslaan</button></div>`,
     root => {
       root.querySelectorAll('#f-months button').forEach(b => b.onclick = () => b.classList.toggle('on'));
+      root.querySelectorAll('#f-freq button').forEach(b => b.onclick = () => {
+        yearly = b.dataset.f === 'yearly';
+        root.querySelectorAll('#f-freq button').forEach(x => x.classList.toggle('on', x === b));
+        root.querySelector('#f-year-w').style.display = yearly ? '' : 'none';
+        root.querySelector('#f-months-w').style.display = yearly ? 'none' : '';
+        if (isNew) root.querySelector('#f-title').textContent = yearly ? 'Nieuwe jaarlijkse uitgave' : 'Nieuwe maandelijkse last';
+      });
       root.querySelector('#f-cancel').onclick = closeSheet;
       const del = root.querySelector('#f-del');
       if (del) del.onclick = () => {
@@ -362,7 +442,9 @@ function editFixed(id) {
         fc.day = Number(root.querySelector('#f-day').value) || null;
         fc.shift = root.querySelector('#f-shift').checked ? 'next-workday' : 'none';
         fc.approx = root.querySelector('#f-approx').checked;
-        fc.months = [...root.querySelectorAll('#f-months button.on')].map(b => Number(b.dataset.m));
+        fc.months = yearly ? [Number(root.querySelector('#f-year').value)] : [...root.querySelectorAll('#f-months button.on')].map(b => Number(b.dataset.m));
+        if (!yearly && fc.months.length === 1) { toast('Kies bij maandelijks meer dan één maand, of kies Jaarlijks'); return; }
+        if (!fc.months.length) { toast('Kies minstens één maand'); return; }
         fc.note = root.querySelector('#f-note').value.trim();
         if (isNew) state.fixed.push(fc); else state.fixed[state.fixed.findIndex(f => f.id === fc.id)] = fc;
         save(); closeSheet(); render(); toast('Opgeslagen');
