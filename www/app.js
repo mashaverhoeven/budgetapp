@@ -1,6 +1,6 @@
 'use strict';
 /* Versie: verhoog bij elke wijziging */
-const APP_VERSION = '1.11';
+const APP_VERSION = '1.12';
 const APP_DATE = '2026-12-11';
 /* ============ Opslag ============ */
 const KEY = 'budget-app-v1';
@@ -518,7 +518,7 @@ const orderToPay = o => o.payStatus === 'te-betalen' && o.status !== 'geannuleer
 const orderOpen = o => {
   if (o.status === 'geannuleerd') return false;
   const retsOpen = state.returns.some(r => r.orderId === o.id && retOpen(r));
-  if (returnedAmt(o) > 0 && restAmt(o) === 0 && !retsOpen) return false; // volledig retour en afgehandeld
+  if (returnedAmt(o) > 0 && restAmt(o) === 0) return false; // volledig retour: volg je via het tabblad Retouren
   return o.status !== 'bezorgd' || orderToPay(o) || retsOpen;
 };
 
@@ -678,9 +678,11 @@ function renderReturns() {
       const back = r.refund === 'ontvangen' && r.refundDate ? ` · terug op ${fmtDate(r.refundDate)}` : r.refund === 'klarna-ok' && r.refundDate ? ` · verrekend op ${fmtDate(r.refundDate)}` : '';
       const ord = r.orderId && state.orders.find(o => o.id === r.orderId);
       const items = shortItems(r.item);
+      const kDays = ord && ord.dueDate ? Math.round((parseISO(ord.dueDate) - parseISO(today())) / 864e5) : null;
+      const kPill = r.refund === 'klarna-wacht' && r.status !== 'afgewezen' && ord && ord.dueDate ? `<span class="pill ${kDays <= 7 ? 'orange' : ''}">Check Klarna: betalen vóór ${fmtDate(ord.dueDate)}</span>` : '';
       return `<div class="item" data-id="${r.id}"><div class="main"><div class="t">${esc(r.shop)}</div>
         ${items ? `<div class="s">${esc(items)}</div>` : ''}
-        <div class="s wrap"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${rf[1]}">${rf[0]}</span>${followPill(r.tracking, r.carrier)}</div>
+        <div class="s wrap"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${rf[1]}">${rf[0]}</span>${kPill}${followPill(r.tracking, r.carrier)}</div>
         <div class="s">${fmtDate(r.returnDate)}${wait}${back}${ord ? ` · bestelling ${fmtDate(ord.orderDate)}` : ''}</div></div>
         <div class="amt num">${eur(r.amount)}${r.refund === 'deels' ? `<small>${eur(r.refundAmount)} terug</small>` : ''}</div></div>`;
     }).join('')}</div>` : `<div class="emptystate">${state.returns.length ? 'Niets in deze lijst.' : 'Nog geen retouren.<br>Tip: open een bestelling en tik op "Retour aanmelden".'}</div>`}
