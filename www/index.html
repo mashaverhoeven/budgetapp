@@ -99,6 +99,22 @@ main{padding:6px 14px 20px}
 .opentotal{display:flex;justify-content:space-between;align-items:baseline;padding:12px 16px 2px;font-size:15px;color:var(--muted)}
 .opentotal b{color:var(--ink);font-size:17px}
 .grip{flex:none;width:28px;height:36px;margin-right:-6px;display:grid;place-items:center;touch-action:none;cursor:grab;color:var(--muted)}
+.item .s.wrap{white-space:normal;display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 2px}
+.item .s.wrap .pill{margin:0}
+.retbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 14px}
+.rb-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;font-size:15px}
+.rb-ret{color:var(--muted);cursor:pointer}
+.rb-row b{white-space:nowrap}
+.rb-total{border-top:1px solid var(--line);margin-top:4px;padding-top:10px;font-weight:650}
+.picklist{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.pick{display:flex;align-items:center;gap:10px;padding:12px;border-top:1px solid var(--line);font-size:15px}
+.pick:first-child{border-top:none}
+.field label.pick{display:flex;font-size:15px;color:var(--ink);margin:0}
+.pick small{color:var(--muted)}
+.field .pick input{width:22px;height:22px;padding:0;accent-color:var(--accent);flex:none;-webkit-appearance:checkbox;appearance:auto;border:none;background:none}
+.pick b{white-space:nowrap}
+.pick span{flex:1}
+.pick.dis{opacity:.5}
 .grip,.item{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body.nosel{-webkit-user-select:none;user-select:none}
 .grip svg{width:20px;height:20px;fill:currentColor;stroke:none}

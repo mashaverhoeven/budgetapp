@@ -109,6 +109,7 @@ $('#scrim').onclick = closeSheet;
 
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
 
+const GRIP = '<div class="grip" aria-label="Verslepen"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></div>';
 const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
 /* ============ Vaste lasten ============ */
@@ -188,7 +189,7 @@ function renderFixedMonth() {
   const onceItem = o => `<div class="item ${o.paid ? 'paid' : ''}" data-once="${o.id}" data-key="o:${o.id}">
       <button class="check ${o.paid ? 'on' : ''}" data-oncecheck="${o.id}" aria-label="Betaald">${CHECK_SVG}</button>
       <div class="main"><div class="t">${esc(o.name) || 'Naamloos'}</div><div class="s">${o.remark ? esc(o.remark) + ' · ' : ''}Eenmalige uitgave</div></div>
-      <div class="amt num">${eur(o.amount)}</div><div class="grip" aria-label="Verslepen"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></div></div>`;
+      <div class="amt num">${eur(o.amount)}</div>${GRIP}</div>`;
 
   const item = r => {
     const fc = r.fc;
@@ -200,7 +201,7 @@ function renderFixedMonth() {
     return `<div class="item ${r.paid ? 'paid' : ''} ${r.amount == null ? 'empty' : ''}" data-id="${fc.id}" data-key="f:${fc.id}">
       <button class="check ${r.paid ? 'on' : ''} ${r.late ? 'late' : ''}" data-check="${fc.id}" aria-label="Afvinken">${CHECK_SVG}</button>
       <div class="main"><div class="t">${esc(fc.name) || 'Naamloos'}</div><div class="s">${lateP}${sub.join(' · ')}</div></div>
-      <div class="amt num">${amt}</div><div class="grip" aria-label="Verslepen"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></div></div>`;
+      <div class="amt num">${amt}</div>${GRIP}</div>`;
   };
 
   $('#v-fixed').innerHTML = `${segHTML()}
@@ -355,7 +356,7 @@ function editOnce(id) {
   const [py, pm] = [viewY, viewM];
   const [from, to] = periodRange(py, pm);
   const t = today();
-  const o = isNew ? { id: uid(), name: '', amount: null, date: t >= from && t <= to ? t : from, month: ymKey(py, pm), paid: true, remark: '' }
+  const o = isNew ? { id: uid(), name: '', amount: null, date: t >= from && t <= to ? t : from, month: ymKey(py, pm), paid: false, remark: '' }
     : { ...state.oneoffs.find(x => x.id === id) };
   const monthOpts = () => {
     const [oy, om] = o.month.split('-').map(Number); let opts = [];
@@ -377,8 +378,7 @@ function editOnce(id) {
       <button class="btn ghost" id="e-cancel">Annuleren</button><button class="btn primary" id="e-save">Opslaan</button></div>`,
     root => {
       const dateEl = root.querySelector('#e-date'), monthEl = root.querySelector('#e-month');
-      dateEl.onchange = () => { if (!dateEl.value) return; const [y, m] = budgetMonthOf(parseISO(dateEl.value)); o.month = ymKey(y, m); monthEl.innerHTML = monthOpts();
-        root.querySelector('#e-paid').checked = dateEl.value <= today(); };
+      dateEl.onchange = () => { if (!dateEl.value) return; const [y, m] = budgetMonthOf(parseISO(dateEl.value)); o.month = ymKey(y, m); monthEl.innerHTML = monthOpts(); };
       const nodate = root.querySelector('#e-nodate');
       nodate.onchange = () => { root.querySelector('#e-date-w').style.display = nodate.checked ? 'none' : ''; if (!nodate.checked && !dateEl.value) dateEl.value = today(); };
       root.querySelector('#e-cancel').onclick = closeSheet;
@@ -456,48 +456,102 @@ function editFixed(id, freq) {
 const ORDER_STATUS = { besteld: ['Besteld', 'blue'], verzonden: ['Onderweg', 'blue'], bezorgd: ['Bezorgd', 'green'], geannuleerd: ['Geannuleerd', ''] };
 const PAY_STATUS = { 'te-betalen': ['Nog betalen', 'orange'], betaald: ['Betaald', 'green'], terugbetaald: ['Terugbetaald', 'green'] };
 const PAY_METHODS = ['iDEAL', 'Achteraf betalen (Klarna/Riverty)', 'Creditcard', 'PayPal', 'Cadeaukaart', 'Anders'];
-const orderOpen = o => o.status !== 'geannuleerd' && (o.status !== 'bezorgd' || o.payStatus === 'te-betalen');
+
+// Artikelregels: één artikel per regel, eventueel met prijs aan het eind ("Jas zwart 89,95")
+const PRICE_RE = /\s*(?:€\s*)?(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:euro|eur|€)?\s*$/i;
+function productLines(text) {
+  return String(text || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(PRICE_RE);
+    const price = m && /[.,]\d{1,2}\s*(euro|eur|€)?\s*$|€/i.test(l) ? parseAmt(m[1]) : null;
+    return { line: l, name: price != null ? l.replace(PRICE_RE, '').trim() : l, price };
+  });
+}
+const shortItems = text => productLines(text).map(p => p.name).join(', ');
+const orderReturns = o => state.returns.filter(r => r.orderId === o.id && r.status !== 'afgewezen');
+const returnedAmt = o => orderReturns(o).reduce((s, r) => s + (r.amount || 0), 0);
+const restAmt = o => Math.max(0, Math.round(((o.amount || 0) - returnedAmt(o)) * 100) / 100);
+const returnedLineSet = (o, exceptId) => new Set(orderReturns(o).filter(r => r.id !== exceptId).flatMap(r => r.lines || []));
+const orderToPay = o => o.payStatus === 'te-betalen' && o.status !== 'geannuleerd' && restAmt(o) > 0;
+const orderOpen = o => o.status !== 'geannuleerd' && (o.status !== 'bezorgd' || orderToPay(o) || state.returns.some(r => r.orderId === o.id && retOpen(r)));
+
+// Volgorde: oudste besteldatum bovenaan, tenzij je zelf hebt gesleept
+function orderedOrders() {
+  const byDate = state.orders.slice().sort((a, b) => (a.orderDate || '').localeCompare(b.orderDate || '') || (a.shop || '').localeCompare(b.shop || ''));
+  if (!state.orderSeq || !state.orderSeq.length) return byDate;
+  const map = new Map(state.orders.map(o => [o.id, o]));
+  const seq = state.orderSeq.filter(id => map.has(id)).map(id => map.get(id));
+  byDate.filter(o => !state.orderSeq.includes(o.id)).forEach(o => {
+    const i = seq.findIndex(x => (x.orderDate || '') > (o.orderDate || ''));
+    if (i < 0) seq.push(o); else seq.splice(i, 0, o);
+  });
+  return seq;
+}
 
 function renderOrders() {
-  const toPay = state.orders.filter(o => o.payStatus === 'te-betalen' && o.status !== 'geannuleerd');
-  const toPaySum = toPay.reduce((s, o) => s + (o.amount || 0), 0);
+  const toPay = state.orders.filter(orderToPay);
+  const toPaySum = toPay.reduce((s, o) => s + restAmt(o), 0);
   const nextDue = toPay.map(o => o.dueDate).filter(Boolean).sort()[0];
   const underway = state.orders.filter(o => ['besteld', 'verzonden'].includes(o.status)).length;
-  let list = state.orders.slice();
-  if (orderFilter === 'open') list = list.filter(orderOpen);
-  if (orderFilter === 'pay') list = toPay.slice();
-  list.sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''));
+  const all = orderedOrders();
+  let list = all;
+  if (orderFilter === 'open') list = all.filter(orderOpen);
+  if (orderFilter === 'pay') list = all.filter(orderToPay);
+  const t = today();
 
   $('#v-orders').innerHTML = `
-    <div class="summary"><div class="row"><div><div class="k">Nog te betalen</div><div class="big num">${eur(toPaySum)}</div></div>
-      <div style="text-align:right"><div class="k">Onderweg</div><div class="num" style="font-weight:600">${underway}</div></div></div>
-      ${nextDue ? `<div class="k" style="margin-top:8px">Eerstvolgende betaaldatum: <b style="color:${nextDue < today() ? 'var(--warn)' : 'var(--ink)'}">${fmtDateY(nextDue)}</b></div>` : ''}</div>
     <div class="chips">${[['open', 'Lopend'], ['pay', 'Nog betalen'], ['all', 'Alles']].map(([k, l]) => `<button class="chip ${orderFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
-    ${list.length ? `<div class="list">${list.map(o => {
+    ${list.length ? `<div class="list" data-sortable="orders">${list.map(o => {
       const st = ORDER_STATUS[o.status] || ['', ''], ps = PAY_STATUS[o.payStatus] || ['', ''];
-      const hasRet = state.returns.some(r => r.orderId === o.id);
-      const due = o.payStatus === 'te-betalen' && o.dueDate ? ` · betalen vóór ${fmtDate(o.dueDate)}` : '';
-      return `<div class="item" data-id="${o.id}"><div class="main"><div class="t">${esc(o.shop)}${o.item ? ' – ' + esc(o.item) : ''}</div>
-        <div class="s"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${ps[1]}">${ps[0]}</span>${hasRet ? '<span class="pill">Retour</span>' : ''}${fmtDate(o.orderDate)}${due}</div></div>
-        <div class="amt num">${eur(o.amount)}</div></div>`;
+      const ret = returnedAmt(o), rest = restAmt(o);
+      const full = ret > 0 && rest === 0;
+      const due = orderToPay(o) && o.dueDate ? `<span class="pill ${o.dueDate < t ? 'orange' : ''}">betalen vóór ${fmtDate(o.dueDate)}</span>` : '';
+      const daysLeft = o.returnBy ? Math.round((parseISO(o.returnBy) - parseISO(t)) / 864e5) : null;
+      const retBy = o.returnBy && !full && o.status !== 'geannuleerd' && daysLeft >= 0 ? `<span class="pill ${daysLeft <= 7 ? 'orange' : ''}">retour t/m ${fmtDate(o.returnBy)}</span>` : '';
+      const items = shortItems(o.item);
+      return `<div class="item" data-id="${o.id}" data-key="ord:${o.id}"><div class="main"><div class="t">${esc(o.shop)}</div>
+        ${items ? `<div class="s">${esc(items)}</div>` : ''}
+        <div class="s wrap"><span class="pill ${st[1]}">${st[0]}</span>${full ? '<span class="pill blue">Volledig retour</span>' : `<span class="pill ${ps[1]}">${ps[0]}</span>`}${ret > 0 && !full ? `<span class="pill blue">Retour −${eur(ret)}</span>` : ''}${due}${retBy}</div>
+        <div class="s">${fmtDate(o.orderDate)}</div></div>
+        <div class="amt num">${eur(ret > 0 ? rest : o.amount)}${ret > 0 ? `<small>van ${eur(o.amount)}</small>` : ''}</div>${GRIP}</div>`;
     }).join('')}</div>` : `<div class="emptystate">${state.orders.length ? 'Niets in deze lijst.' : 'Nog geen bestellingen.<br>Voeg je eerste bestelling toe.'}</div>`}
-    <button class="addbtn" id="addOrder">＋ Bestelling toevoegen</button>`;
+    <div class="addrow one"><button class="addbtn2" id="addOrder">＋ Bestelling toevoegen</button></div>
+    <div class="summary" style="margin-top:18px"><div class="row"><div><div class="k">Nog te betalen</div><div class="big num">${eur(toPaySum)}</div></div>
+      <div style="text-align:right"><div class="k">Onderweg</div><div class="num" style="font-weight:600">${underway}</div></div></div>
+      ${nextDue ? `<div class="k" style="margin-top:8px">Eerstvolgende betaaldatum: <b style="color:${nextDue < t ? 'var(--warn)' : 'var(--ink)'}">${fmtDateY(nextDue)}</b></div>` : ''}</div>`;
   $('#v-orders').querySelectorAll('.chip').forEach(c => c.onclick = () => { orderFilter = c.dataset.f; render(); });
   $('#v-orders').querySelectorAll('.item').forEach(el => el.onclick = () => editOrder(el.dataset.id));
   $('#addOrder').onclick = () => editOrder(null);
+  const l = $('#v-orders [data-sortable]');
+  if (l) makeSortable(l, keys => {
+    const ids = keys.map(k => k.split(':')[1]);
+    const global = orderedOrders().map(o => o.id);
+    const pos = ids.map(id => global.indexOf(id)).sort((a, b) => a - b);
+    pos.forEach((p, i) => { global[p] = ids[i]; });
+    state.orderSeq = global; save(); render();
+  });
 }
 
 const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${v[0]}</option>`).join('');
+function autoGrow(ta) { const f = () => { ta.style.height = 'auto'; ta.style.height = Math.max(ta.scrollHeight + 2, 80) + 'px'; }; ta.addEventListener('input', f); setTimeout(f, 0); }
 
 function editOrder(id) {
   const isNew = !id;
-  const o = isNew ? { id: uid(), shop: '', item: '', orderNo: '', orderDate: today(), amount: null, status: 'besteld', payStatus: 'betaald', payMethod: 'iDEAL', dueDate: '', paidDate: '', tracking: '', note: '' }
+  const o = isNew ? { id: uid(), shop: '', item: '', orderNo: '', orderDate: today(), amount: null, status: 'besteld', payStatus: 'te-betalen', payMethod: 'iDEAL', dueDate: '', paidDate: '', returnBy: '', tracking: '', note: '' }
     : { ...state.orders.find(x => x.id === id) };
+  const rets = isNew ? [] : state.returns.filter(r => r.orderId === o.id);
+  const ret = isNew ? 0 : returnedAmt(o);
   openSheet(`
     <h2>${isNew ? 'Nieuwe bestelling' : 'Bestelling'}</h2>
-    <div class="two"><div class="field"><label>Winkel</label><input id="o-shop" value="${esc(o.shop)}" placeholder="bijv. Bol"></div>
-      <div class="field"><label>Bedrag (€)</label><input inputmode="decimal" id="o-amt" value="${amtStr(o.amount)}" placeholder="0,00"></div></div>
-    <div class="field"><label>Wat heb je besteld?</label><input id="o-item" value="${esc(o.item)}" placeholder="bijv. Hardloopschoenen"></div>
+    <div class="two"><div class="field"><label>Winkel</label><input id="o-shop" value="${esc(o.shop)}" placeholder="bijv. Zalando"></div>
+      <div class="field"><label>Totaalbedrag (€)</label><input inputmode="decimal" id="o-amt" value="${amtStr(o.amount)}" placeholder="0,00"></div></div>
+    <div class="field"><label>Wat heb je besteld?</label><textarea id="o-item" rows="3" placeholder="Eén artikel per regel, met prijs erachter:&#10;Winterjas zwart 89,95&#10;Sjaal 19,95">${esc(o.item)}</textarea></div>
+    <p class="hint">Zet elk artikel op een eigen regel, met de prijs erachter. Dan kun je bij een retour de artikelen aanvinken en rekent de app het bedrag uit.</p>
+    ${!isNew ? `<div class="retbox">
+      <div class="rb-row"><span>Totaal bestelling</span><b class="num">${eur(o.amount)}</b></div>
+      ${rets.map(r => `<div class="rb-row rb-ret" data-ret="${r.id}"><span>↩︎ ${esc(shortItems(r.item) || 'Retour')} <span class="pill ${(RET_STATUS[r.status] || ['', ''])[1]}">${(RET_STATUS[r.status] || [''])[0]}</span></span><b class="num">${r.status === 'afgewezen' ? '' : '−'}${eur(r.amount)}</b></div>`).join('')}
+      ${ret > 0 ? `<div class="rb-row rb-total"><span>Restant (wat je houdt)</span><b class="num">${eur(restAmt(o))}</b></div>` : ''}
+      <button class="btn ghost" style="width:100%;margin-top:10px" id="o-ret">↩︎ Retour aanmelden</button>
+    </div>` : ''}
     <div class="two"><div class="field"><label>Besteldatum</label><input type="date" id="o-date" value="${o.orderDate}"></div>
       <div class="field"><label>Bestelnummer</label><input id="o-no" value="${esc(o.orderNo)}"></div></div>
     <div class="field"><label>Status bestelling</label><select id="o-status">${opt(ORDER_STATUS, o.status)}</select></div>
@@ -505,31 +559,43 @@ function editOrder(id) {
       <div class="field"><label>Betaalwijze</label><select id="o-method">${PAY_METHODS.map(m => `<option ${m === o.payMethod ? 'selected' : ''}>${m}</option>`).join('')}</select></div></div>
     <div class="two"><div class="field" id="o-due-w"><label>Betalen vóór</label><input type="date" id="o-due" value="${o.dueDate}"></div>
       <div class="field" id="o-paid-w"><label>Betaald op</label><input type="date" id="o-paid" value="${o.paidDate}"></div></div>
+    <div class="field"><label>Retourneren kan t/m</label><input type="date" id="o-retby" value="${o.returnBy || ''}"></div>
     <div class="field"><label>Track & trace</label><input id="o-track" value="${esc(o.tracking)}" placeholder="code of link"></div>
     <div class="field"><label>Notitie</label><textarea id="o-note">${esc(o.note)}</textarea></div>
-    ${isNew ? '' : '<button class="btn ghost" style="width:100%" id="o-ret">↩︎ Retour aanmelden voor deze bestelling</button>'}
     <div class="actions">${isNew ? '' : '<button class="btn danger" id="o-del">Verwijderen</button>'}
       <button class="btn ghost" id="o-cancel">Annuleren</button><button class="btn primary" id="o-save">Opslaan</button></div>`,
     root => {
+      const itemEl = root.querySelector('#o-item'), amtEl = root.querySelector('#o-amt');
+      autoGrow(itemEl);
+      // Totaal automatisch invullen uit de prijzen, zolang je het niet zelf hebt aangepast
+      let autoAmt = !amtEl.value;
+      amtEl.addEventListener('input', () => { autoAmt = !amtEl.value; });
+      itemEl.addEventListener('input', () => {
+        if (!autoAmt) return;
+        const ps = productLines(itemEl.value).map(p => p.price).filter(p => p != null);
+        amtEl.value = ps.length ? amtStr(ps.reduce((s, p) => s + p, 0)) : '';
+      });
       const sync = () => { const p = root.querySelector('#o-pay').value; root.querySelector('#o-due-w').style.opacity = p === 'te-betalen' ? 1 : .45; };
       root.querySelector('#o-pay').onchange = () => { if (root.querySelector('#o-pay').value === 'betaald' && !root.querySelector('#o-paid').value) root.querySelector('#o-paid').value = today(); sync(); };
       root.querySelector('#o-method').onchange = () => { if (root.querySelector('#o-method').value.startsWith('Achteraf')) { root.querySelector('#o-pay').value = 'te-betalen'; if (!root.querySelector('#o-due').value) { const d = parseISO(root.querySelector('#o-date').value || today()); d.setDate(d.getDate() + 30); root.querySelector('#o-due').value = iso(d); } sync(); } };
       sync();
       const read = () => {
-        o.shop = root.querySelector('#o-shop').value.trim(); o.item = root.querySelector('#o-item').value.trim();
-        o.amount = parseAmt(root.querySelector('#o-amt').value); o.orderDate = root.querySelector('#o-date').value;
+        o.shop = root.querySelector('#o-shop').value.trim(); o.item = itemEl.value.replace(/\s+$/, '');
+        o.amount = parseAmt(amtEl.value); o.orderDate = root.querySelector('#o-date').value;
         o.orderNo = root.querySelector('#o-no').value.trim(); o.status = root.querySelector('#o-status').value;
         o.payStatus = root.querySelector('#o-pay').value; o.payMethod = root.querySelector('#o-method').value;
         o.dueDate = root.querySelector('#o-due').value; o.paidDate = root.querySelector('#o-paid').value;
+        o.returnBy = root.querySelector('#o-retby').value;
         o.tracking = root.querySelector('#o-track').value.trim(); o.note = root.querySelector('#o-note').value.trim();
       };
       const store = () => { read(); if (!o.shop) { toast('Vul een winkel in'); return false; }
         if (isNew) state.orders.push(o); else state.orders[state.orders.findIndex(x => x.id === o.id)] = o; save(); return true; };
       root.querySelector('#o-cancel').onclick = closeSheet;
       root.querySelector('#o-save').onclick = () => { if (store()) { closeSheet(); render(); toast('Opgeslagen'); } };
-      const ret = root.querySelector('#o-ret'); if (ret) ret.onclick = () => { if (store()) editReturn(null, o); };
+      const retBtn = root.querySelector('#o-ret'); if (retBtn) retBtn.onclick = () => { if (store()) editReturn(null, o); };
+      root.querySelectorAll('[data-ret]').forEach(el => el.onclick = () => { if (store()) editReturn(el.dataset.ret); });
       const del = root.querySelector('#o-del');
-      if (del) del.onclick = () => { if (del.dataset.sure) { state.orders = state.orders.filter(x => x.id !== o.id); save(); closeSheet(); render(); toast('Verwijderd'); } else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; } };
+      if (del) del.onclick = () => { if (del.dataset.sure) { state.orders = state.orders.filter(x => x.id !== o.id); state.returns.forEach(r => { if (r.orderId === o.id) r.orderId = ''; }); save(); closeSheet(); render(); toast('Verwijderd'); } else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; } };
     });
 }
 
@@ -544,23 +610,27 @@ function renderReturns() {
   let list = state.returns.slice();
   if (returnFilter === 'open') list = list.filter(retOpen);
   if (returnFilter === 'money') list = waiting.slice();
-  list.sort((a, b) => (b.returnDate || '').localeCompare(a.returnDate || ''));
+  list.sort((a, b) => (a.returnDate || '').localeCompare(b.returnDate || ''));
   const daysSince = s => s ? Math.floor((new Date() - parseISO(s)) / 864e5) : null;
 
   $('#v-returns').innerHTML = `
-    <div class="summary"><div class="row"><div><div class="k">Nog terug te krijgen</div><div class="big num">${eur(owed)}</div></div>
-      <div style="text-align:right"><div class="k">Lopende retouren</div><div class="num" style="font-weight:600">${state.returns.filter(retOpen).length}</div></div></div></div>
     <div class="chips">${[['open', 'Lopend'], ['money', 'Wacht op geld'], ['all', 'Alles']].map(([k, l]) => `<button class="chip ${returnFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="list">${list.map(r => {
       const st = RET_STATUS[r.status] || ['', ''], rf = REFUND[r.refund] || ['', ''];
       const ds = daysSince(r.returnDate);
-      const wait = ['wachten', 'deels'].includes(r.refund) && ds != null && ds >= 0 ? ` · ${ds} dagen geleden` : '';
+      const wait = ['wachten', 'deels'].includes(r.refund) && ds != null && ds >= 0 ? ` · ${ds === 0 ? 'vandaag' : ds + (ds === 1 ? ' dag' : ' dagen') + ' geleden'}` : '';
       const back = r.refund === 'ontvangen' && r.refundDate ? ` · terug op ${fmtDate(r.refundDate)}` : '';
-      return `<div class="item" data-id="${r.id}"><div class="main"><div class="t">${esc(r.shop)}${r.item ? ' – ' + esc(r.item) : ''}</div>
-        <div class="s"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${rf[1]}">${rf[0]}</span>${fmtDate(r.returnDate)}${wait}${back}</div></div>
+      const ord = r.orderId && state.orders.find(o => o.id === r.orderId);
+      const items = shortItems(r.item);
+      return `<div class="item" data-id="${r.id}"><div class="main"><div class="t">${esc(r.shop)}</div>
+        ${items ? `<div class="s">${esc(items)}</div>` : ''}
+        <div class="s wrap"><span class="pill ${st[1]}">${st[0]}</span><span class="pill ${rf[1]}">${rf[0]}</span></div>
+        <div class="s">${fmtDate(r.returnDate)}${wait}${back}${ord ? ` · bestelling ${fmtDate(ord.orderDate)}` : ''}</div></div>
         <div class="amt num">${eur(r.amount)}${r.refund === 'deels' ? `<small>${eur(r.refundAmount)} terug</small>` : ''}</div></div>`;
     }).join('')}</div>` : `<div class="emptystate">${state.returns.length ? 'Niets in deze lijst.' : 'Nog geen retouren.<br>Tip: open een bestelling en tik op "Retour aanmelden".'}</div>`}
-    <button class="addbtn" id="addRet">＋ Retour toevoegen</button>`;
+    <div class="addrow one"><button class="addbtn2" id="addRet">＋ Retour toevoegen</button></div>
+    <div class="summary" style="margin-top:18px"><div class="row"><div><div class="k">Nog terug te krijgen</div><div class="big num">${eur(owed)}</div></div>
+      <div style="text-align:right"><div class="k">Lopende retouren</div><div class="num" style="font-weight:600">${state.returns.filter(retOpen).length}</div></div></div></div>`;
   $('#v-returns').querySelectorAll('.chip').forEach(c => c.onclick = () => { returnFilter = c.dataset.f; render(); });
   $('#v-returns').querySelectorAll('.item').forEach(el => el.onclick = () => editReturn(el.dataset.id));
   $('#addRet').onclick = () => editReturn(null);
@@ -568,17 +638,30 @@ function renderReturns() {
 
 function editReturn(id, fromOrder) {
   const isNew = !id;
-  const r = isNew ? { id: uid(), orderId: fromOrder ? fromOrder.id : '', shop: fromOrder ? fromOrder.shop : '', item: fromOrder ? fromOrder.item : '',
-    amount: fromOrder ? fromOrder.amount : null, returnDate: today(), status: 'aangemeld', refund: 'wachten', refundAmount: null, refundDate: '', tracking: '', note: '' }
-    : { ...state.returns.find(x => x.id === id) };
-  const orderOpts = state.orders.slice().sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''))
-    .map(o => `<option value="${o.id}" ${o.id === r.orderId ? 'selected' : ''}>${esc(o.shop)}${o.item ? ' – ' + esc(o.item) : ''} (${fmtDate(o.orderDate)})</option>`).join('');
+  const r = isNew ? { id: uid(), orderId: fromOrder ? fromOrder.id : '', shop: fromOrder ? fromOrder.shop : '', item: '', lines: [],
+    amount: null, returnDate: today(), status: 'aangemeld', refund: 'wachten', refundAmount: null, refundDate: '', tracking: '', note: '' }
+    : { lines: [], ...state.returns.find(x => x.id === id) };
+  const backTo = fromOrder ? fromOrder.id : null;
+  const orderOpts = orderedOrders().slice().reverse()
+    .map(o => `<option value="${o.id}" ${o.id === r.orderId ? 'selected' : ''}>${esc(o.shop)}${o.item ? ' – ' + esc(shortItems(o.item)).slice(0, 40) : ''} (${fmtDate(o.orderDate)})</option>`).join('');
+  const pickHTML = () => {
+    const o = state.orders.find(x => x.id === r.orderId);
+    if (!o) return '';
+    const lines = productLines(o.item);
+    if (!lines.length) return '<p class="hint">Tip: zet bij de bestelling de artikelen op aparte regels, dan kun je ze hier aanvinken.</p>';
+    const taken = returnedLineSet(o, r.id);
+    return `<div class="field"><label>Welke artikelen stuur je terug?</label><div class="picklist">${lines.map((p, i) => {
+      const dis = taken.has(p.line);
+      return `<label class="pick ${dis ? 'dis' : ''}"><input type="checkbox" data-line="${i}" ${(r.lines || []).includes(p.line) ? 'checked' : ''} ${dis ? 'disabled' : ''}>
+        <span>${esc(p.name)}${dis ? ' <small>(al retour)</small>' : ''}</span><b class="num">${p.price != null ? eur(p.price) : ''}</b></label>`; }).join('')}</div></div>`;
+  };
   openSheet(`
-    <h2>${isNew ? 'Nieuwe retour' : 'Retour'}</h2>
+    <h2>${isNew ? 'Retour aanmelden' : 'Retour'}</h2>
     ${state.orders.length ? `<div class="field"><label>Hoort bij bestelling</label><select id="r-order"><option value="">— geen —</option>${orderOpts}</select></div>` : ''}
+    <div id="r-pick">${pickHTML()}</div>
+    <div class="field"><label>Wat stuur je terug?</label><textarea id="r-item" rows="2" placeholder="Eén artikel per regel">${esc(r.item)}</textarea></div>
     <div class="two"><div class="field"><label>Winkel</label><input id="r-shop" value="${esc(r.shop)}"></div>
       <div class="field"><label>Retourbedrag (€)</label><input inputmode="decimal" id="r-amt" value="${amtStr(r.amount)}" placeholder="0,00"></div></div>
-    <div class="field"><label>Artikel</label><input id="r-item" value="${esc(r.item)}"></div>
     <div class="two"><div class="field"><label>Retourdatum</label><input type="date" id="r-date" value="${r.returnDate}"></div>
       <div class="field"><label>Track & trace</label><input id="r-track" value="${esc(r.tracking)}"></div></div>
     <div class="field"><label>Status retour</label><select id="r-status">${opt(RET_STATUS, r.status)}</select></div>
@@ -589,26 +672,38 @@ function editReturn(id, fromOrder) {
     <div class="actions">${isNew ? '' : '<button class="btn danger" id="r-del">Verwijderen</button>'}
       <button class="btn ghost" id="r-cancel">Annuleren</button><button class="btn primary" id="r-save">Opslaan</button></div>`,
     root => {
-      const sel = root.querySelector('#r-order');
-      if (sel) sel.onchange = () => { const o = state.orders.find(x => x.id === sel.value); if (o) { root.querySelector('#r-shop').value = o.shop; root.querySelector('#r-item').value = o.item; if (o.amount != null) root.querySelector('#r-amt').value = amtStr(o.amount); } };
+      const sel = root.querySelector('#r-order'), itemEl = root.querySelector('#r-item'), amtEl = root.querySelector('#r-amt');
+      autoGrow(itemEl);
+      const bindPick = () => root.querySelectorAll('#r-pick input[data-line]').forEach(cb => cb.onchange = () => {
+        const o = state.orders.find(x => x.id === r.orderId); const lines = productLines(o.item);
+        const chosen = [...root.querySelectorAll('#r-pick input[data-line]:checked')].map(c => lines[Number(c.dataset.line)]);
+        r.lines = chosen.map(p => p.line);
+        itemEl.value = chosen.map(p => p.name).join('\n'); itemEl.dispatchEvent(new Event('input'));
+        const ps = chosen.map(p => p.price).filter(p => p != null);
+        amtEl.value = ps.length ? amtStr(ps.reduce((s, p) => s + p, 0)) : '';
+      });
+      bindPick();
+      if (sel) sel.onchange = () => { r.orderId = sel.value; r.lines = []; const o = state.orders.find(x => x.id === sel.value);
+        if (o) root.querySelector('#r-shop').value = o.shop; root.querySelector('#r-pick').innerHTML = pickHTML(); bindPick(); };
       root.querySelector('#r-refund').onchange = () => {
         const v = root.querySelector('#r-refund').value;
-        if (v === 'ontvangen') { if (!root.querySelector('#r-ramt').value) root.querySelector('#r-ramt').value = root.querySelector('#r-amt').value; if (!root.querySelector('#r-rdate').value) root.querySelector('#r-rdate').value = today(); }
+        if (v === 'ontvangen') { if (!root.querySelector('#r-ramt').value) root.querySelector('#r-ramt').value = amtEl.value; if (!root.querySelector('#r-rdate').value) root.querySelector('#r-rdate').value = today(); }
       };
-      root.querySelector('#r-cancel').onclick = closeSheet;
+      const done = () => { closeSheet(); if (backTo) { tab = 'orders'; render(); editOrder(backTo); } else render(); };
+      root.querySelector('#r-cancel').onclick = done;
       root.querySelector('#r-save').onclick = () => {
-        r.orderId = sel ? sel.value : r.orderId; r.shop = root.querySelector('#r-shop').value.trim(); r.item = root.querySelector('#r-item').value.trim();
+        r.orderId = sel ? sel.value : r.orderId; r.shop = root.querySelector('#r-shop').value.trim(); r.item = itemEl.value.replace(/\s+$/, '');
         if (!r.shop) { toast('Vul een winkel in'); return; }
-        r.amount = parseAmt(root.querySelector('#r-amt').value); r.returnDate = root.querySelector('#r-date').value;
+        r.amount = parseAmt(amtEl.value); r.returnDate = root.querySelector('#r-date').value;
         r.tracking = root.querySelector('#r-track').value.trim(); r.status = root.querySelector('#r-status').value;
         r.refund = root.querySelector('#r-refund').value; r.refundAmount = parseAmt(root.querySelector('#r-ramt').value);
         r.refundDate = root.querySelector('#r-rdate').value; r.note = root.querySelector('#r-note').value.trim();
         if (r.refund === 'ontvangen' && r.refundAmount == null) r.refundAmount = r.amount;
         if (isNew) state.returns.push(r); else state.returns[state.returns.findIndex(x => x.id === r.id)] = r;
-        save(); closeSheet(); tab = 'returns'; render(); toast('Opgeslagen');
+        save(); toast('Retour opgeslagen'); done();
       };
       const del = root.querySelector('#r-del');
-      if (del) del.onclick = () => { if (del.dataset.sure) { state.returns = state.returns.filter(x => x.id !== r.id); save(); closeSheet(); render(); toast('Verwijderd'); } else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; } };
+      if (del) del.onclick = () => { if (del.dataset.sure) { state.returns = state.returns.filter(x => x.id !== r.id); save(); toast('Verwijderd'); done(); } else { del.dataset.sure = 1; del.textContent = 'Zeker weten?'; } };
     });
 }
 
@@ -664,7 +759,7 @@ function importData(file) {
   const fr = new FileReader();
   fr.onload = () => {
     try { const d = JSON.parse(fr.result); if (!Array.isArray(d.fixed) || !d.checks) throw 0;
-      state = { version: 1, settings: d.settings || {}, fixed: d.fixed, checks: d.checks, orders: d.orders || [], returns: d.returns || [], oneoffs: d.oneoffs || [] }; save(); render(); toast('Backup teruggezet'); }
+      state = { version: 1, settings: d.settings || {}, fixed: d.fixed, checks: d.checks, orders: d.orders || [], returns: d.returns || [], oneoffs: d.oneoffs || [], orderSeq: d.orderSeq || [] }; save(); render(); toast('Backup teruggezet'); }
     catch { toast('Dit is geen geldig backupbestand'); }
   };
   fr.readAsText(file);
