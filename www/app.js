@@ -1,4 +1,7 @@
 'use strict';
+/* Versie: verhoog bij elke wijziging */
+const APP_VERSION = '1.8';
+const APP_DATE = '2026-12-11';
 /* ============ Opslag ============ */
 const KEY = 'budget-app-v1';
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -723,6 +726,7 @@ function renderSettings() {
       <p style="margin-top:4px">Afschrijvingen vanaf deze dag tellen mee voor de volgende maand, ook als ze net vóór de periode vallen (zoals Vodafone op 21 november → december).</p>
       <div class="field" style="margin:0"><label>Telt voor volgende maand vanaf</label><select id="s-cut">${days(co, `<option value="0" ${!co ? 'selected' : ''}>Nooit</option>`)}</select></div></div>
     ${standalone ? '' : `<div class="card"><h3>Op je beginscherm zetten</h3><p>Open deze pagina in Safari, tik op het deel-icoon (vierkant met pijl) en kies <b>Zet op beginscherm</b>. Daarna werkt de app als een gewone app, ook offline.</p></div>`}
+    <div class="card"><h3>Over deze app</h3><p class="num" style="margin:0">Maandlasten <b style="color:var(--ink)">versie ${APP_VERSION}</b> · ${fmtDateY(APP_DATE)}<br>${window.Capacitor ? 'iPhone-app' : 'Web-app'}</p></div>
     <div class="card"><h3>Overzicht</h3><p class="num">${state.fixed.length} vaste lasten · ${state.oneoffs.length} eenmalige uitgaven · ${state.orders.length} bestellingen · ${state.returns.length} retouren</p>
       <button class="btn danger" style="padding:0" id="s-reset">Alles wissen en opnieuw beginnen</button></div>`;
   const setS = (k, v) => { state.settings = state.settings || {}; state.settings[k] = v; [viewY, viewM] = budgetMonthOf(new Date()); save(); toast('Opgeslagen'); };
@@ -783,6 +787,11 @@ function render() {
   badges();
 }
 render();
+try {
+  const seen = localStorage.getItem('budget-seen-version');
+  if (seen && seen !== APP_VERSION) setTimeout(() => toast(`Bijgewerkt naar versie ${APP_VERSION}`), 400);
+  localStorage.setItem('budget-seen-version', APP_VERSION);
+} catch {}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { const was = budgetMonthOf(now); now = new Date(); const is = budgetMonthOf(now); if (viewY === was[0] && viewM === was[1]) [viewY, viewM] = is; render(); } });
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
