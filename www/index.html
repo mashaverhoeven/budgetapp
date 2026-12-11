@@ -175,6 +175,16 @@ nav.tabs .badge{position:absolute;top:0;left:calc(50% + 8px);background:var(--wa
 .backupstatus.ok{background:var(--accent-soft);color:var(--accent)}
 .backupstatus.warn{background:var(--warn-soft);color:var(--warn)}
 .backupstatus small{font-weight:400}
+/* Nog te betalen: roze regels */
+#v-fixed .list[data-sortable="open"]{background:#D7AFB9;border-color:#C99BA7}
+#v-fixed [data-sortable="open"] .item{border-top-color:rgba(255,255,255,.5)}
+#v-fixed [data-sortable="open"] .item .t,#v-fixed [data-sortable="open"] .item .amt{color:#2A1218}
+#v-fixed [data-sortable="open"] .item .s,#v-fixed [data-sortable="open"] .grip{color:#5A3540}
+#v-fixed [data-sortable="open"] .check{border-color:rgba(70,20,35,.35)}
+#v-fixed [data-sortable="open"] .check.late{border-color:var(--warn)}
+#v-fixed [data-sortable="open"] .item.dragging{background:#D7AFB9}
+#v-fixed [data-sortable="open"] .pill{background:rgba(255,255,255,.55)}
+#v-fixed [data-sortable="open"] .pill.orange{color:#9A3F10}
 .toast{position:fixed;left:50%;bottom:calc(90px + var(--safe-b));transform:translateX(-50%) translateY(20px);
   background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:14px;opacity:0;
   transition:all .2s;z-index:30;pointer-events:none;white-space:nowrap}
