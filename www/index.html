@@ -175,13 +175,16 @@ nav.tabs .badge{position:absolute;top:0;left:calc(50% + 8px);background:var(--wa
 .backupstatus.ok{background:var(--accent-soft);color:var(--accent)}
 .backupstatus.warn{background:var(--warn-soft);color:var(--warn)}
 .backupstatus small{font-weight:400}
+/* Afvinkrondje: wit met bordeauxrode rand */
+.check{background:#FFFFFF;border-color:#7B1E34}
+.check.late{border-color:#7B1E34}
+.check.on{background:#7B1E34;border-color:#7B1E34}
+.check.on svg{stroke:#FFFFFF}
 /* Nog te betalen: roze regels */
 #v-fixed .list[data-sortable="open"]{background:#D7AFB9;border-color:#C99BA7}
 #v-fixed [data-sortable="open"] .item{border-top-color:rgba(255,255,255,.5)}
 #v-fixed [data-sortable="open"] .item .t,#v-fixed [data-sortable="open"] .item .amt{color:#2A1218}
 #v-fixed [data-sortable="open"] .item .s,#v-fixed [data-sortable="open"] .grip{color:#5A3540}
-#v-fixed [data-sortable="open"] .check{border-color:rgba(70,20,35,.35)}
-#v-fixed [data-sortable="open"] .check.late{border-color:var(--warn)}
 #v-fixed [data-sortable="open"] .item.dragging{background:#D7AFB9}
 #v-fixed [data-sortable="open"] .pill{background:rgba(255,255,255,.55)}
 #v-fixed [data-sortable="open"] .pill.orange{color:#9A3F10}
